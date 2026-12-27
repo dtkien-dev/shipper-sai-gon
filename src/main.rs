@@ -15,18 +15,23 @@ fn vnd(v: i32) -> String {
 async fn main() {
     let mut st = Stage::new(640, 360);
     let mut snd = Sounds::new().await;
-    let mut g = Game::new(7);
+    let mut save = Save::load();
+    let mut g = Game::new(7, save.gear);
+    let mut record = false;
     let mut playing = st.demo();
     let mut cam_at = g.me.pos;
     let mut acc = 0.0;
-    let mut save = Save::load();
-    let mut record = false;
     loop {
         let start = is_key_pressed(KeyCode::Enter);
         if start && (!playing || g.over()) {
-            g = Game::new((get_time() * 1000.0) as u64);
+            g = Game::new((get_time() * 1000.0) as u64, save.gear);
             cam_at = g.me.pos;
             playing = true;
+        }
+        if !playing || g.over() {
+            for (k, key) in [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3].into_iter().enumerate() {
+                if is_key_pressed(key) && save.buy(k) { save.store() }
+            }
         }
         let input = if st.demo() { g.bot() } else {
             let down = |a, b| is_key_down(a) || is_key_down(b);
@@ -72,27 +77,41 @@ async fn main() {
         world(&cam, &g.sim, objs);
         overlay(&st, &cam, &g);
         if !playing {
-            st.card("SHIPPER SÀI GÒN", &[
+            let mut lines = vec![
                 "Nhận món, giao cho khách trước khi nguội.".into(),
                 "W/S ga, phanh    A/D bẻ lái    SPACE bấm còi".into(),
                 "Leo lề, vượt đỏ, ngược chiều: nhanh hơn thật,".into(),
                 "nhưng CSGT thấy là phạt 150.000đ.".into(),
                 "Tông xe làm hỏng món, khách trừ tiền.".into(),
                 format!("Kỷ lục một ca: {}", vnd(save.best)),
-                "ENTER để bắt đầu ca 5 phút".into(),
-            ]);
+            ];
+            lines.extend(shop(&save));
+            lines.push("ENTER để bắt đầu ca 5 phút".into());
+            st.card("SHIPPER SÀI GÒN", &lines);
         } else if g.over() {
-            st.card("HẾT CA", &[
+            let mut lines = vec![
                 if record { format!("KỶ LỤC MỚI: {}!", vnd(g.money)) } else {
                     format!("Thu nhập: {}   (cao nhất: {})", vnd(g.money), vnd(save.best))
                 },
                 format!("Giao xong {} đơn, trễ {} đơn", g.done, g.failed),
                 format!("Bị phạt {} lần, va quẹt {} lần", g.fines, g.bumps),
-                "ENTER để chạy ca mới".into(),
-            ]);
+            ];
+            lines.extend(shop(&save));
+            lines.push("ENTER để chạy ca mới".into());
+            st.card("HẾT CA", &lines);
         }
         st.end().await;
     }
+}
+
+/// Các dòng tiệm sửa xe trên màn hình giữa hai ca.
+fn shop(save: &Save) -> Vec<String> {
+    let mut v = vec![format!("--- TIỆM SỬA XE, tiền dành dụm {} ---", vnd(save.purse))];
+    for (k, (name, effect)) in UPGRADES.iter().enumerate() {
+        let price = save.price(k).map_or("đã hết cấp".into(), vnd);
+        v.push(format!("[{}] {name} cấp {}: {price}, {effect}", k + 1, save.gear[k]));
+    }
+    v
 }
 
 fn conf() -> Conf {

@@ -12,6 +12,11 @@ const GRIP: f32 = 9.0;
 const TRAFFIC: usize = 170;
 const FINE: i32 = 150;
 
+/// Cấp độ của từng món trong UPGRADES, 0 là đồ zin.
+pub type Gear = [i32; 3];
+pub const UPGRADES: [(&str, &str); 3] =
+    [("Máy", "bốc và nhanh hơn"), ("Lốp", "bám đường, thắng gấp"), ("Thùng", "món đỡ đổ khi va")];
+
 const SHOPS: [(&str, &str); 6] = [
     ("Cơm tấm Cô Ba", "Cơm sườn bì chả"),
     ("Phở Hẻm 42", "Phở tái nạm"),
@@ -50,6 +55,7 @@ pub struct Cop {
 
 pub struct Game {
     pub sim: Sim,
+    gear: [f32; 3],
     pub me: Bike,
     pub order: Order,
     pub carrying: bool,
@@ -78,7 +84,7 @@ pub struct Game {
 }
 
 impl Game {
-    pub fn new(seed: u64) -> Self {
+    pub fn new(seed: u64, gear: Gear) -> Self {
         let mut map = Map::grid(6, 5);
         for (n, node) in map.nodes.iter_mut().enumerate() {
             node.control = Control::Timed(n as f32 * 7.0);
@@ -86,7 +92,7 @@ impl Game {
         let sim = Sim::new(map, seed);
         let me = Bike::new(vec2(2.5 * S, 2.0 * S + 3.0), Vec2::X);
         let mut g = Game {
-            order: new_order(&sim, me.pos), sim, me,
+            order: new_order(&sim, me.pos), sim, me, gear: gear.map(|l| l as f32),
             carrying: false, money: 0, left: 300.0, done: 0, failed: 0, fines: 0, bumps: 0,
             cops: vec![], held: 0.0, honk: 0.0, toast: (String::new(), 0.0, AMBER),
             grace: 0.0, slip: 0.0, yaw: 0.0, jolt: 0.0, bump_cd: 0.0, cop_timer: 0.0, inside: None,
@@ -162,14 +168,15 @@ impl Game {
             return;
         }
         if i.horn && self.honk <= 0.0 { self.honk = 0.6 }
+        let [engine, tires, _] = self.gear;
         let b = &mut self.me;
         let walk = self.sim.map.zone(b.pos) == Zone::Walk;
-        let top = if walk { VMAX * 0.6 } else { VMAX };
+        let top = (VMAX + engine) * if walk { 0.6 } else { 1.0 };
         let acc = if i.brake {
-            if b.speed > 0.0 { -14.0 } else { -3.0 }
+            if b.speed > 0.0 { -14.0 * (1.0 + tires * 0.1) } else { -3.0 }
         } else if i.gas && b.speed < top {
             // Bốc ở ga đầu, đuối dần khi gần tốc độ tối đa.
-            8.0 * (1.0 - b.speed / top) + 0.8
+            (8.0 + engine) * (1.0 - b.speed / top) + 0.8
         } else {
             -b.speed.signum() * if b.speed.abs() > top { 8.0 } else { 2.5 }
         };
@@ -184,7 +191,7 @@ impl Game {
         let mut v = self.vel();
         self.me.turn(self.yaw, DT);
         self.set_vel(v);
-        self.slip *= 1.0 - GRIP * DT;
+        self.slip *= 1.0 - GRIP * (1.0 + tires * 0.2) * DT;
         v = self.vel();
         // Chạm tường: mất phần vận tốc đâm vào tường, trượt theo cạnh còn đi được.
         let p = self.me.pos;
@@ -233,7 +240,7 @@ impl Game {
             self.bumps += 1;
             self.jolt = (hit / 12.0).min(1.0);
             if self.carrying {
-                self.order.food = (self.order.food - hit * 0.02).max(0.0);
+                self.order.food = (self.order.food - hit * 0.02 * (1.0 - self.gear[2] * 0.2)).max(0.0);
                 self.say(format!("{what}! Món ăn bị đổ một ít"), RED2);
             } else {
                 self.say(format!("{what}! Chạy cẩn thận"), RED2);
@@ -415,7 +422,7 @@ mod tests {
     fn a_law_abiding_rider_can_finish_orders_in_a_full_shift() {
         // Từng ca dao động mạnh theo seed nên xét tổng nhiều ca.
         let shifts: Vec<_> = (1..=4).map(|seed| std::thread::spawn(move || {
-            let mut g = Game::new(seed);
+            let mut g = Game::new(seed, [0; 3]);
             while !g.over() {
                 let i = g.bot();
                 g.step(&i);
@@ -431,7 +438,7 @@ mod tests {
     #[test]
     fn offences_cost_money_only_when_an_officer_is_near() {
         for (near, fine) in [(true, FINE), (false, 0)] {
-            let mut g = Game::new(5);
+            let mut g = Game::new(5, [0; 3]);
             g.sim.agents.clear();
             let n = 8;
             let away = if near { 12.0 } else { 25.0 };
@@ -447,7 +454,7 @@ mod tests {
 
     #[test]
     fn wrong_way_and_red_light_are_detected() {
-        let mut g = Game::new(5);
+        let mut g = Game::new(5, [0; 3]);
         let c = g.sim.map.pos(8);
         g.me = Bike::new(c + vec2(-20.0, 3.0), Vec2::X);
         g.me.speed = 5.0;
@@ -467,7 +474,7 @@ mod tests {
         let solid: [fn(&Prop) -> bool; 3] =
             [|p| matches!(p, Prop::Tree(_)), |p| matches!(p, Prop::Cart), |p| matches!(p, Prop::Parked(..))];
         for is in solid {
-            let mut g = Game::new(5);
+            let mut g = Game::new(5, [0; 3]);
             g.carrying = true;
             let map = &g.sim.map;
             let (e, p) = map.open_edges()
@@ -489,5 +496,37 @@ mod tests {
             assert_eq!(g.bumps, 1);
             assert!(g.order.food < 0.95);
         }
+    }
+
+    #[test]
+    fn upgrades_make_the_bike_faster_and_the_box_safer() {
+        let ride = |gear: Gear| {
+            let mut g = Game::new(5, gear);
+            g.sim.agents.clear();
+            let mut far = 0.0;
+            for _ in 0..240 {
+                g.drive(&Input { gas: true, ..Default::default() });
+                far += g.me.speed * DT;
+            }
+            let from = far;
+            while g.me.speed > 0.0 {
+                g.drive(&Input { brake: true, ..Default::default() });
+                far += g.me.speed * DT;
+            }
+            (from, far - from)
+        };
+        let zin = ride([0; 3]);
+        assert!(ride([3, 0, 0]).0 > zin.0 * 1.1);
+        assert!(ride([0, 3, 0]).1 < zin.1 * 0.85);
+        let food = |gear: Gear| {
+            let mut g = Game::new(5, gear);
+            g.carrying = true;
+            g.sim.agents.truncate(1);
+            g.me.pos = g.sim.agents[0].bike.pos;
+            g.me.speed = 25.0;
+            g.collide();
+            g.order.food
+        };
+        assert!(food([0; 3]) < food([0, 0, 3]) && food([0, 0, 3]) < 1.0);
     }
 }

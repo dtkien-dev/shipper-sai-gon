@@ -1,22 +1,30 @@
-//! Lưu tiến trình: vài số nguyên trong một tệp chữ, hoặc localStorage khi chạy trên web.
+//! Tiến trình giữa các ca: vài số nguyên trong một tệp chữ, hoặc localStorage khi chạy trên web.
+use crate::game::Gear;
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Save {
     /// Thu nhập cao nhất trong một ca, nghìn đồng.
     pub best: i32,
+    /// Tiền dành dụm để nâng cấp xe.
+    pub purse: i32,
+    pub gear: Gear,
 }
 
-const FIELDS: usize = 1;
+const FIELDS: usize = 5;
+/// Giá lên từng cấp, nghìn đồng.
+const PRICES: [i32; 3] = [150, 300, 600];
+const TOP: i32 = PRICES.len() as i32;
 
 impl Save {
     /// Dữ liệu thiếu hoặc hỏng thì coi như 0.
     fn from_nums(v: [i32; FIELDS]) -> Self {
-        let [best] = v.map(|n| n.max(0));
-        Save { best }
+        let [best, purse, a, b, c] = v.map(|n| n.max(0));
+        Save { best, purse, gear: [a, b, c].map(|n| n.min(TOP)) }
     }
 
     fn nums(&self) -> [i32; FIELDS] {
-        [self.best]
+        let [a, b, c] = self.gear;
+        [self.best, self.purse, a, b, c]
     }
 
     pub fn load() -> Self {
@@ -31,7 +39,21 @@ impl Save {
     pub fn finish(&mut self, money: i32) -> bool {
         let record = money > self.best;
         self.best = self.best.max(money);
+        self.purse = (self.purse + money).max(0);
         record
+    }
+
+    /// Giá lên cấp kế tiếp của món đồ k, None nếu đã hết cấp.
+    pub fn price(&self, k: usize) -> Option<i32> {
+        PRICES.get(self.gear[k] as usize).copied()
+    }
+
+    /// Mua một cấp cho món đồ k; false nếu hết cấp hoặc không đủ tiền.
+    pub fn buy(&mut self, k: usize) -> bool {
+        let Some(p) = self.price(k).filter(|&p| p <= self.purse) else { return false };
+        self.purse -= p;
+        self.gear[k] += 1;
+        true
     }
 }
 
@@ -98,6 +120,21 @@ mod tests {
         assert_eq!(Save::from_nums(store::read_at(&file)), s);
         std::fs::write(&file, "rác -5").unwrap();
         assert_eq!(Save::from_nums(store::read_at(&file)), Save::default());
+        std::fs::write(&file, "312").unwrap();
+        assert_eq!(Save::from_nums(store::read_at(&file)), Save { best: 312, ..Default::default() });
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn upgrades_cost_savings_and_stop_at_the_top_level() {
+        let mut s = Save { purse: 460, ..Default::default() };
+        assert!(s.buy(1) && s.buy(1));
+        assert_eq!((s.purse, s.gear), (10, [0, 2, 0]));
+        assert!(!s.buy(1) && !s.buy(0), "không đủ tiền");
+        s.purse = 9999;
+        assert!(s.buy(1) && !s.buy(1), "hết cấp");
+        assert_eq!(s.purse, 9999 - 600);
+        s.finish(-20000);
+        assert_eq!(s.purse, 0);
     }
 }
