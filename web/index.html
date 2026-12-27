@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shipper Sài Gòn</title>
+<style>
+html, body { margin: 0; height: 100%; background: #171521; overflow: hidden; }
+canvas { display: block; width: 100%; height: 100%; outline: none; }
+</style>
+</head>
+<body>
+<canvas id="glcanvas" tabindex="1" aria-label="Shipper Sài Gòn, game giao đồ ăn chơi bằng bàn phím"></canvas>
+<!-- Gói JS của macroquad gán biến này mà quên khai báo. -->
+<script>var register_plugin;</script>
+<script src="mq_js_bundle.js"></script>
+<script>
+// Trình duyệt có thể chặn localStorage; khi đó game vẫn chạy, chỉ không lưu.
+miniquad_add_plugin({
+  name: "shipper_save",
+  register_plugin(imports) {
+    imports.env.shipper_load = (field) => {
+      try { return parseInt(localStorage.getItem("shipper-sai-gon." + field)) || 0; } catch { return 0; }
+    };
+    imports.env.shipper_store = (field, value) => {
+      try { localStorage.setItem("shipper-sai-gon." + field, value); } catch (e) { console.warn("Không lưu được tiến trình", e); }
+    };
+  },
+});
+load("shipper.wasm");
+document.getElementById("glcanvas").focus();
+</script>
+</body>
+</html>
