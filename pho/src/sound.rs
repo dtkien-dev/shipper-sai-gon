@@ -42,14 +42,14 @@ impl Sounds {
         Sounds { engine, rev: 0.0, horn: load(horn()).await, whistle: load(whistle()).await }
     }
 
-    /// Vòng tua muốn có, 0 là garanti, 1 là hết ga. None là tắt máy.
-    pub fn engine(&mut self, rev: Option<f32>, dt: f32) {
+    /// Vòng tua muốn có, 0 là garanti, 1 là hết ga. None là tắt máy. `loud` là âm lượng 0..1.
+    pub fn engine(&mut self, rev: Option<f32>, loud: f32, dt: f32) {
         if MUTE.load(Relaxed) { return }
         self.rev += (rev.unwrap_or(0.0).clamp(0.0, 1.0) - self.rev) * (dt * 5.0).min(1.0);
         let at = self.rev * (REVS - 1) as f32;
         for (i, (s, now)) in self.engine.iter_mut().enumerate() {
             let near = (1.0 - (at - i as f32).abs()).max(0.0).sqrt();
-            let vol = if rev.is_some() { near * (0.22 + 0.2 * self.rev) } else { 0.0 };
+            let vol = if rev.is_some() { near * loud * (0.22 + 0.2 * self.rev) } else { 0.0 };
             // Chỉ gửi lệnh khi nghe ra khác biệt.
             if (vol - *now).abs() > 0.01 || vol == 0.0 && *now > 0.0 {
                 set_sound_volume(s, vol);
@@ -60,7 +60,7 @@ impl Sounds {
 }
 
 pub fn play(s: &Sound, volume: f32) {
-    if !MUTE.load(Relaxed) { play_sound(s, PlaySoundParams { looped: false, volume }) }
+    if volume > 0.0 && !MUTE.load(Relaxed) { play_sound(s, PlaySoundParams { looped: false, volume }) }
 }
 
 fn noise(i: usize) -> f32 {

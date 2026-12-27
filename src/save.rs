@@ -8,9 +8,15 @@ pub struct Save {
     /// Tiền dành dụm để nâng cấp xe.
     pub purse: i32,
     pub gear: Gear,
+    /// Số nấc vặn nhỏ của còi và của tiếng máy: 0 là to nhất, để tệp cũ thiếu số vẫn có tiếng.
+    quiet: [i32; 2],
+    /// Tắt rung màn hình.
+    pub steady: bool,
 }
 
-const FIELDS: usize = 5;
+const FIELDS: usize = 8;
+/// Số nấc âm lượng.
+const LOUD: i32 = 5;
 /// Giá lên từng cấp, nghìn đồng.
 const PRICES: [i32; 3] = [150, 300, 600];
 const TOP: i32 = PRICES.len() as i32;
@@ -18,13 +24,17 @@ const TOP: i32 = PRICES.len() as i32;
 impl Save {
     /// Dữ liệu thiếu hoặc hỏng thì coi như 0.
     fn from_nums(v: [i32; FIELDS]) -> Self {
-        let [best, purse, a, b, c] = v.map(|n| n.max(0));
-        Save { best, purse, gear: [a, b, c].map(|n| n.min(TOP)) }
+        let [best, purse, a, b, c, horn, engine, steady] = v.map(|n| n.max(0));
+        Save {
+            best, purse, gear: [a, b, c].map(|n| n.min(TOP)),
+            quiet: [horn, engine].map(|n| n.min(LOUD)), steady: steady > 0,
+        }
     }
 
     fn nums(&self) -> [i32; FIELDS] {
         let [a, b, c] = self.gear;
-        [self.best, self.purse, a, b, c]
+        let [horn, engine] = self.quiet;
+        [self.best, self.purse, a, b, c, horn, engine, self.steady as i32]
     }
 
     pub fn load() -> Self {
@@ -41,6 +51,15 @@ impl Save {
         self.best = self.best.max(money);
         self.purse = (self.purse + money).max(0);
         record
+    }
+
+    /// Âm lượng 0..1 của còi (0) hoặc tiếng máy (1).
+    pub fn volume(&self, k: usize) -> f32 {
+        1.0 - self.quiet[k] as f32 / LOUD as f32
+    }
+
+    pub fn adjust(&mut self, k: usize, up: i32) {
+        self.quiet[k] = (self.quiet[k] - up).clamp(0, LOUD);
     }
 
     /// Giá lên cấp kế tiếp của món đồ k, None nếu đã hết cấp.
@@ -123,6 +142,18 @@ mod tests {
         std::fs::write(&file, "312").unwrap();
         assert_eq!(Save::from_nums(store::read_at(&file)), Save { best: 312, ..Default::default() });
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn settings_are_kept_and_old_saves_start_loud() {
+        let mut s = Save::from_nums([312, 40, 1, 0, 0, 0, 0, 0]);
+        assert_eq!((s.volume(0), s.volume(1), s.steady), (1.0, 1.0, false));
+        s.adjust(0, 1);
+        assert_eq!(s.volume(0), 1.0);
+        for _ in 0..9 { s.adjust(1, -1) }
+        s.steady = true;
+        assert_eq!((s.volume(0), s.volume(1)), (1.0, 0.0));
+        assert_eq!(Save::from_nums(s.nums()), s);
     }
 
     #[test]

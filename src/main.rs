@@ -1,7 +1,9 @@
 mod game;
+mod menu;
 mod save;
 use game::*;
 use macroquad::prelude::*;
+use menu::Pick;
 use pho::sim::*;
 use pho::sound::{mute_without_device, play, Sounds};
 use pho::view::*;
@@ -21,30 +23,39 @@ async fn main() {
     let mut playing = st.demo();
     let mut cam_at = g.me.pos;
     let mut acc = 0.0;
+    let mut pick = None;
+    // Hàng đang chọn khi mở cài đặt; mở giữa ca thì ca tạm dừng.
+    let mut settings: Option<usize> = None;
+    // Bật từ lần chạm đầu tiên, máy bàn không bao giờ thấy nút lái.
+    let mut touch = false;
     loop {
-        let start = is_key_pressed(KeyCode::Enter);
-        if start && (!playing || g.over()) {
-            g = Game::new((get_time() * 1000.0) as u64, save.gear);
-            cam_at = g.me.pos;
-            playing = true;
-        }
-        if !playing || g.over() {
+        touch |= !touches().is_empty();
+        let idle = !playing || g.over();
+        if is_key_pressed(KeyCode::Escape) || pick == Some(Pick::Settings) {
+            settings = if settings.is_none() { Some(0) } else { None };
+        } else if idle && settings.is_none() {
             for (k, key) in [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3].into_iter().enumerate() {
-                if is_key_pressed(key) && save.buy(k) { save.store() }
+                if (is_key_pressed(key) || pick == Some(Pick::Buy(k))) && save.buy(k) { save.store() }
+            }
+            if is_key_pressed(KeyCode::Enter) || pick == Some(Pick::Start) {
+                g = Game::new((get_time() * 1000.0) as u64, save.gear);
+                cam_at = g.me.pos;
+                playing = true;
             }
         }
         let input = if st.demo() { g.bot() } else {
             let down = |a, b| is_key_down(a) || is_key_down(b);
+            let pad = if touch { menu::pads(&st) } else { Input::default() };
             Input {
-                gas: down(KeyCode::W, KeyCode::Up),
-                brake: down(KeyCode::S, KeyCode::Down),
-                left: down(KeyCode::A, KeyCode::Left),
-                right: down(KeyCode::D, KeyCode::Right),
-                horn: is_key_down(KeyCode::Space),
+                gas: pad.gas || down(KeyCode::W, KeyCode::Up),
+                brake: pad.brake || down(KeyCode::S, KeyCode::Down),
+                left: pad.left || down(KeyCode::A, KeyCode::Left),
+                right: pad.right || down(KeyCode::D, KeyCode::Right),
+                horn: pad.horn || is_key_down(KeyCode::Space),
             }
         };
         let (honk, fines) = (g.honk, g.fines);
-        let running = playing && !g.over();
+        let running = playing && !g.over() && settings.is_none();
         if running {
             acc += get_frame_time().min(0.1);
             while acc >= DT {
@@ -56,14 +67,15 @@ async fn main() {
                 if !st.demo() { save.store() }
             }
         }
-        if g.honk > honk { play(&snd.horn, 0.35) }
-        if g.fines > fines { play(&snd.whistle, 0.5) }
+        if g.honk > honk { play(&snd.horn, 0.35 * save.volume(0)) }
+        if g.fines > fines { play(&snd.whistle, 0.5 * save.volume(0)) }
         let gas = if input.gas { 0.25 } else { 0.0 };
-        snd.engine(running.then(|| gas + 0.75 * g.me.speed.abs() / VMAX), get_frame_time());
+        snd.engine(running.then(|| gas + 0.75 * g.me.speed.abs() / VMAX), save.volume(1), get_frame_time());
 
         // Camera nhìn trước theo hướng chạy.
         cam_at = cam_at.lerp(g.me.pos + g.me.vel() * 0.8, (get_frame_time() * 3.0).min(1.0));
-        let shake = Vec2::from_angle(g.sim.time * 70.0) * g.jolt.powi(2) * 0.5;
+        let jolt = if save.steady { 0.0 } else { g.jolt };
+        let shake = Vec2::from_angle(g.sim.time * 70.0) * jolt.powi(2) * 0.5;
         st.begin();
         let mut cam = Cam::new(&st, cam_at + shake, 12.0);
         cam.focus = Some(g.me.pos);
@@ -76,43 +88,20 @@ async fn main() {
         }
         world(&cam, &g.sim, objs);
         rain(&st, g.sim.time, g.rain);
-        overlay(&st, &cam, &g);
-        if !playing {
-            let mut lines = vec![
-                "Nhận món, giao cho khách trước khi nguội.".into(),
-                "W/S ga, phanh    A/D bẻ lái    SPACE bấm còi".into(),
-                "Leo lề, vượt đỏ, ngược chiều: nhanh hơn thật,".into(),
-                "nhưng CSGT thấy là phạt 150.000đ.".into(),
-                "Tông xe làm hỏng món, khách trừ tiền.".into(),
-                format!("Kỷ lục một ca: {}", vnd(save.best)),
-            ];
-            lines.extend(shop(&save));
-            lines.push("ENTER để bắt đầu ca 5 phút".into());
-            st.card("SHIPPER SÀI GÒN", &lines);
+        overlay(&st, &cam, &g, touch);
+        pick = None;
+        if let Some(row) = &mut settings {
+            if menu::settings(&st, &mut save, row) { settings = None }
+        } else if !playing {
+            pick = menu::title(&st, &save, touch);
         } else if g.over() {
-            let mut lines = vec![
-                if record { format!("KỶ LỤC MỚI: {}!", vnd(g.money)) } else {
-                    format!("Thu nhập: {}   (cao nhất: {})", vnd(g.money), vnd(save.best))
-                },
-                format!("Giao xong {} đơn, trễ {} đơn", g.done, g.failed),
-                format!("Bị phạt {} lần, va quẹt {} lần", g.fines, g.bumps),
-            ];
-            lines.extend(shop(&save));
-            lines.push("ENTER để chạy ca mới".into());
-            st.card("HẾT CA", &lines);
+            pick = menu::over(&st, &save, &g, record);
+        } else {
+            if touch { menu::draw_pads(&st, &input) }
+            if st.button("II", Rect::new(st.w - 162.0, 6.0, 30.0, 26.0), true) { pick = Some(Pick::Settings) }
         }
         st.end().await;
     }
-}
-
-/// Các dòng tiệm sửa xe trên màn hình giữa hai ca.
-fn shop(save: &Save) -> Vec<String> {
-    let mut v = vec![format!("--- TIỆM SỬA XE, tiền dành dụm {} ---", vnd(save.purse))];
-    for (k, (name, effect)) in UPGRADES.iter().enumerate() {
-        let price = save.price(k).map_or("đã hết cấp".into(), vnd);
-        v.push(format!("[{}] {name} cấp {}: {price}, {effect}", k + 1, save.gear[k]));
-    }
-    v
 }
 
 fn conf() -> Conf {
@@ -120,7 +109,7 @@ fn conf() -> Conf {
     window("Shipper Sài Gòn")
 }
 
-fn overlay(st: &Stage, cam: &Cam, g: &Game) {
+fn overlay(st: &Stage, cam: &Cam, g: &Game, touch: bool) {
     let t = g.target();
     let col = if g.carrying { LIME2 } else { AMBER };
     let pulse = (g.sim.time * 4.0).sin() * 0.4;
@@ -158,14 +147,15 @@ fn overlay(st: &Stage, cam: &Cam, g: &Game) {
 
     if g.toast.1 > 0.0 { st.tag(&g.toast.0, st.w / 2.0, 88.0, 16, g.toast.2) }
     if g.held > 0.0 { st.tag(&format!("CSGT ĐANG GHI PHẠT... {:.0}", g.held.ceil()), st.w / 2.0, 110.0, 16, RED2) }
-    minimap(st, g, t, col);
+    minimap(st, g, t, col, touch);
 }
 
-fn minimap(st: &Stage, g: &Game, target: Vec2, col: Color) {
+fn minimap(st: &Stage, g: &Game, target: Vec2, col: Color, touch: bool) {
     let map = &g.sim.map;
     let k = 0.4;
     let size = vec2(map.nx as f32 - 1.0, map.ny as f32 - 1.0) * S * k;
-    let o = vec2(st.w - size.x - 16.0, st.h - size.y - 16.0);
+    // Có nút ga ở góc dưới thì bản đồ dời lên dưới bảng tiền.
+    let o = vec2(st.w - size.x - 16.0, if touch { 58.0 } else { st.h - size.y - 16.0 });
     panel(o.x - 8.0, o.y - 8.0, size.x + 16.0, size.y + 16.0);
     for e in map.open_edges() {
         let (a, b) = map.ends(e);

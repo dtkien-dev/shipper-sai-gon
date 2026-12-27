@@ -21,7 +21,7 @@ pub fn fade(c: Color, a: f32) -> Color {
 }
 
 pub fn window(title: &str) -> Conf {
-    Conf { window_title: title.into(), window_width: 1280, window_height: 720, ..Default::default() }
+    Conf { window_title: title.into(), window_width: 1280, window_height: 720, high_dpi: true, ..Default::default() }
 }
 
 /// Canvas độ phân giải thấp, phông chữ và chế độ tự chơi để chụp ảnh.
@@ -61,9 +61,13 @@ impl Stage {
         let s = (screen_width() / self.w).min(screen_height() / self.h);
         (s, (vec2(screen_width(), screen_height()) - vec2(self.w, self.h) * s) / 2.0)
     }
-    pub fn mouse(&self) -> Vec2 {
+    /// Đổi điểm trên cửa sổ thành điểm trên canvas.
+    pub fn point(&self, p: Vec2) -> Vec2 {
         let (s, o) = self.fit();
-        (Vec2::from(mouse_position()) - o) / s
+        (p - o) / s
+    }
+    pub fn mouse(&self) -> Vec2 {
+        self.point(mouse_position().into())
     }
     pub async fn end(&mut self) {
         set_default_camera();
@@ -103,17 +107,13 @@ impl Stage {
         panel(x - w / 2.0, y - size as f32 * 0.75, w, size as f32);
         self.center(s, x, y, size, c);
     }
-    /// Màn hình tiêu đề / kết quả phủ lên trên game.
-    pub fn card(&self, title: &str, lines: &[String]) {
-        let u = self.h / 360.0;
-        draw_rectangle(0.0, 0.0, self.w, self.h, fade(INK, 0.6));
-        let h = (70.0 + lines.len() as f32 * 17.0) * u;
-        let y = (self.h - h) / 2.0;
-        panel(self.w / 2.0 - 230.0 * u, y, 460.0 * u, h);
-        self.center(title, self.w / 2.0, y + 34.0 * u, (32.0 * u) as u16, AMBER);
-        for (i, l) in lines.iter().enumerate() {
-            self.center(l, self.w / 2.0, y + (60.0 + i as f32 * 17.0) * u, (16.0 * u) as u16, CREAM);
-        }
+    /// Nút bấm được bằng chuột hay ngón tay; true đúng khung hình vừa bấm. Nút tắt thì mờ và không nhận.
+    pub fn button(&self, s: &str, r: Rect, on: bool) -> bool {
+        let hover = on && r.contains(self.mouse());
+        draw_rectangle(r.x, r.y, r.w, r.h, if hover { rgb(0x4a4560) } else { rgb(0x322e42) });
+        draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, fade(AMBER, if on { 0.8 } else { 0.2 }));
+        self.center(s, r.x + r.w / 2.0, r.y + r.h / 2.0 + 5.0, 16, fade(CREAM, if on { 1.0 } else { 0.5 }));
+        hover && is_mouse_button_pressed(MouseButton::Left)
     }
 }
 
