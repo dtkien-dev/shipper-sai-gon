@@ -1,0 +1,14 @@
+[workspace]
+members = ["pho"]
+
+[package]
+name = "shipper"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+pho = { path = "pho" }
+macroquad = "0.4"
+
+[profile.dev]
+opt-level = 2
