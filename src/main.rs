@@ -44,8 +44,9 @@ async fn main() {
 
         // Camera nhìn trước theo hướng chạy.
         cam_at = cam_at.lerp(g.me.pos + g.me.vel() * 0.8, (get_frame_time() * 3.0).min(1.0));
+        let shake = Vec2::from_angle(g.sim.time * 70.0) * g.jolt.powi(2) * 0.5;
         st.begin();
-        let mut cam = Cam::new(&st, cam_at, 12.0);
+        let mut cam = Cam::new(&st, cam_at + shake, 12.0);
         cam.focus = Some(g.me.pos);
         let mut objs = vec![Obj::Bike(g.me, Look {
             shirt: rgb(0x18a558), bike: rgb(0xe9e4d4), helmet: rgb(0x18a558),

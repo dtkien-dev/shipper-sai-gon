@@ -7,6 +7,8 @@ pub const DT: f32 = 1.0 / 60.0;
 /// Bán kính nhận/giao hàng.
 pub const REACH: f32 = 3.5;
 const VMAX: f32 = 13.0;
+/// Độ bám ngang của lốp (1/giây): càng lớn càng ít trượt.
+const GRIP: f32 = 9.0;
 const TRAFFIC: usize = 170;
 const FINE: i32 = 150;
 
@@ -63,6 +65,12 @@ pub struct Game {
     pub toast: (String, f32, Color),
     /// Không phạt lại hay tính va quẹt liên tiếp trong lúc còn thời gian này.
     grace: f32,
+    /// Vận tốc trượt ngang thân xe, sang phải là dương.
+    slip: f32,
+    /// Tốc độ góc hiện tại, đuổi theo tay lái.
+    yaw: f32,
+    /// Độ rung màn hình sau cú va, 0..1.
+    pub jolt: f32,
     bump_cd: f32,
     cop_timer: f32,
     /// Ngã tư đang đi qua và lúc vào có vượt đỏ không.
@@ -81,7 +89,7 @@ impl Game {
             order: new_order(&sim, me.pos), sim, me,
             carrying: false, money: 0, left: 300.0, done: 0, failed: 0, fines: 0, bumps: 0,
             cops: vec![], held: 0.0, honk: 0.0, toast: (String::new(), 0.0, AMBER),
-            grace: 0.0, bump_cd: 0.0, cop_timer: 0.0, inside: None,
+            grace: 0.0, slip: 0.0, yaw: 0.0, jolt: 0.0, bump_cd: 0.0, cop_timer: 0.0, inside: None,
         };
         g.sim.bodies = vec![g.me];
         for _ in 0..TRAFFIC * 3 { g.fill(8.0) }
@@ -115,7 +123,7 @@ impl Game {
 
     pub fn step(&mut self, i: &Input) {
         self.left -= DT;
-        for t in [&mut self.held, &mut self.honk, &mut self.grace, &mut self.bump_cd, &mut self.toast.1] {
+        for t in [&mut self.held, &mut self.honk, &mut self.grace, &mut self.bump_cd, &mut self.jolt, &mut self.toast.1] {
             *t = (*t - DT).max(0.0);
         }
         self.patrol();
@@ -138,9 +146,19 @@ impl Game {
         self.deliver();
     }
 
+    /// Vận tốc thật của xe, gồm cả phần trượt ngang.
+    fn vel(&self) -> Vec2 {
+        self.me.vel() + right(self.me.dir()) * self.slip
+    }
+
+    fn set_vel(&mut self, v: Vec2) {
+        let d = self.me.dir();
+        (self.me.speed, self.slip) = (v.dot(d), v.dot(right(d)));
+    }
+
     fn drive(&mut self, i: &Input) {
         if self.held > 0.0 {
-            self.me.speed = 0.0;
+            (self.me.speed, self.slip, self.yaw) = (0.0, 0.0, 0.0);
             return;
         }
         if i.horn && self.honk <= 0.0 { self.honk = 0.6 }
@@ -150,7 +168,8 @@ impl Game {
         let acc = if i.brake {
             if b.speed > 0.0 { -14.0 } else { -3.0 }
         } else if i.gas && b.speed < top {
-            6.0 * (1.0 - b.speed / top) + 1.0
+            // Bốc ở ga đầu, đuối dần khi gần tốc độ tối đa.
+            8.0 * (1.0 - b.speed / top) + 0.8
         } else {
             -b.speed.signum() * if b.speed.abs() > top { 8.0 } else { 2.5 }
         };
@@ -160,42 +179,65 @@ impl Game {
         // Bán kính cua nở theo tốc độ: chạy nhanh thì khó bẻ gắt.
         let grip = (b.speed / 3.0).clamp(-1.0, 1.0) * 2.9 / (1.0 + (b.speed.abs() / 11.0).powi(2));
         let w = (i.right as i32 - i.left as i32) as f32 * grip;
-        b.turn(w, DT);
-        let p = b.pos + b.vel() * DT;
-        // Chạm tường: trượt theo cạnh còn đi được.
-        for q in [p, vec2(p.x, b.pos.y), vec2(b.pos.x, p.y)] {
-            if self.sim.map.zone(q) != Zone::Block {
-                if q != p { b.speed *= 0.96 }
-                b.pos = q;
+        self.yaw += (w - self.yaw) * (12.0 * DT);
+        // Quay đầu xe trước, đà cũ còn giữ hướng cũ rồi lốp mới kéo dần về.
+        let mut v = self.vel();
+        self.me.turn(self.yaw, DT);
+        self.set_vel(v);
+        self.slip *= 1.0 - GRIP * DT;
+        v = self.vel();
+        // Chạm tường: mất phần vận tốc đâm vào tường, trượt theo cạnh còn đi được.
+        let p = self.me.pos;
+        for u in [v, vec2(v.x, 0.0), vec2(0.0, v.y), Vec2::ZERO] {
+            if self.sim.map.zone(p + u * DT) != Zone::Block {
+                self.me.pos += u * DT;
+                if u != v { self.set_vel(u) }
                 return;
             }
         }
-        b.speed = 0.0;
     }
 
     fn collide(&mut self) {
-        let mut hit = 0f32;
+        let (mut hit, mut what) = (0f32, "Va quẹt");
+        let vel = self.vel();
         for a in &mut self.sim.agents {
             if let Some((pen, dir)) = self.me.overlap(&a.bike) {
-                let rel = (self.me.vel() - a.bike.vel()).length();
+                let rel = (vel - a.bike.vel()).length();
                 let p = self.me.pos + dir * pen;
                 if self.sim.map.zone(p) != Zone::Block { self.me.pos = p }
                 hit = hit.max(rel);
                 a.bike.speed *= 0.5;
             }
         }
+        if hit > 3.0 && self.bump_cd <= 0.0 { self.me.speed *= 0.3 } else if hit > 0.0 { self.me.speed *= 0.97 }
+        let edge = self.sim.map.edge_at(self.me.pos);
+        for (p, prop) in edge.map_or(vec![], |(e, _)| self.sim.map.props(e)) {
+            let (touch, name) = match prop {
+                Prop::Tree(_) => (self.me.overlap_disc(p, 0.25), "Tông gốc cây"),
+                Prop::Cart => (self.me.overlap_disc(p, 0.65), "Tông xe hàng rong"),
+                Prop::Parked(b, _) => (self.me.overlap(&b), "Tông xe đậu"),
+                Prop::Post | Prop::Person(_) => continue,
+            };
+            let Some((pen, dir)) = touch else { continue };
+            let q = self.me.pos + dir * pen;
+            if self.sim.map.zone(q) != Zone::Block { self.me.pos = q }
+            // Vật đứng yên: dội lại phần đâm thẳng, giữ phần sượt qua.
+            let v = self.vel();
+            let into = -v.dot(dir);
+            if into <= 0.0 { continue }
+            self.set_vel(v + dir * into * 1.25);
+            if into > hit { (hit, what) = (into, name) }
+        }
         if hit > 3.0 && self.bump_cd <= 0.0 {
             self.bump_cd = 1.0;
             self.bumps += 1;
-            self.me.speed *= 0.3;
+            self.jolt = (hit / 12.0).min(1.0);
             if self.carrying {
                 self.order.food = (self.order.food - hit * 0.02).max(0.0);
-                self.say("Va quẹt! Món ăn bị đổ một ít", RED2);
+                self.say(format!("{what}! Món ăn bị đổ một ít"), RED2);
             } else {
-                self.say("Va quẹt! Chạy cẩn thận", RED2);
+                self.say(format!("{what}! Chạy cẩn thận"), RED2);
             }
-        } else if hit > 0.0 {
-            self.me.speed *= 0.97;
         }
     }
 
@@ -371,14 +413,19 @@ mod tests {
 
     #[test]
     fn a_law_abiding_rider_can_finish_orders_in_a_full_shift() {
-        let mut g = Game::new(3);
-        while !g.over() {
-            let i = g.bot();
-            g.step(&i);
-        }
-        println!("đơn {} trễ {} tiền {} phạt {} va {}", g.done, g.failed, g.money, g.fines, g.bumps);
-        assert!(g.done >= 3, "chỉ giao được {} đơn", g.done);
-        assert!(g.money > 0);
+        // Từng ca dao động mạnh theo seed nên xét tổng nhiều ca.
+        let shifts: Vec<_> = (1..=4).map(|seed| std::thread::spawn(move || {
+            let mut g = Game::new(seed);
+            while !g.over() {
+                let i = g.bot();
+                g.step(&i);
+            }
+            println!("đơn {} trễ {} tiền {} phạt {} va {}", g.done, g.failed, g.money, g.fines, g.bumps);
+            (g.done, g.money)
+        })).collect();
+        let (done, money) = shifts.into_iter().map(|h| h.join().unwrap()).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        assert!(done >= 12, "4 ca chỉ giao được {done} đơn");
+        assert!(money > 0);
     }
 
     #[test]
@@ -412,6 +459,35 @@ mod tests {
             g.inside = None;
             g.me.pos = c + vec2(-HW + 0.2, 3.0);
             assert_eq!(g.offence(), want);
+        }
+    }
+
+    #[test]
+    fn solid_things_on_the_sidewalk_stop_the_bike_and_spoil_food() {
+        let solid: [fn(&Prop) -> bool; 3] =
+            [|p| matches!(p, Prop::Tree(_)), |p| matches!(p, Prop::Cart), |p| matches!(p, Prop::Parked(..))];
+        for is in solid {
+            let mut g = Game::new(5);
+            g.carrying = true;
+            let map = &g.sim.map;
+            let (e, p) = map.open_edges()
+                .flat_map(|e| map.props(e).into_iter().map(move |x| (e, x)))
+                .find_map(|(e, (p, x))| is(&x).then_some((e, p)))
+                .unwrap();
+            // Lao từ lòng đường thẳng vào vật.
+            let (a, b) = map.ends(e);
+            let axis = (map.pos(b) - map.pos(a)) / S;
+            let out = right(axis) * (p - map.pos(a)).dot(right(axis)).signum();
+            g.me = Bike::new(p - out * 4.0, out);
+            g.me.speed = 9.0;
+            for _ in 0..60 {
+                g.sim.agents.clear();
+                g.drive(&Input { gas: true, ..Default::default() });
+                g.collide();
+                assert!((g.me.pos - p).dot(out) < 0.0, "đi xuyên qua vật");
+            }
+            assert_eq!(g.bumps, 1);
+            assert!(g.order.food < 0.95);
         }
     }
 }

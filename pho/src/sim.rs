@@ -21,6 +21,13 @@ pub fn wrap(a: f32) -> f32 {
     (a + PI).rem_euclid(TAU) - PI
 }
 
+pub fn hash(a: i32, b: i32, c: i32) -> u32 {
+    let mut h = (a as u32).wrapping_mul(0x9E3779B1) ^ (b as u32).wrapping_mul(0x85EBCA77) ^ (c as u32).wrapping_mul(0xC2B2AE3D);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B3C6D);
+    h = (h ^ (h >> 12)).wrapping_mul(0x297A2D39);
+    h ^ (h >> 15)
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Zone {
     Road,
@@ -55,6 +62,15 @@ pub struct Node {
 pub struct Edge {
     pub open: bool,
     pub median: bool,
+}
+
+/// Vật đứng yên trên vỉa hè, u32 là hạt giống để vẽ.
+pub enum Prop {
+    Tree(u32),
+    Post,
+    Cart,
+    Parked(Bike, u32),
+    Person(u32),
 }
 
 pub struct Map {
@@ -146,6 +162,38 @@ impl Map {
         self.edges[e].open.then_some((e, d))
     }
 
+    /// Vật trên hai vỉa hè của cạnh e: hình vẽ và va chạm cùng lấy từ đây.
+    pub fn props(&self, e: usize) -> Vec<(Vec2, Prop)> {
+        let (a, b) = self.ends(e);
+        let (o, d) = (self.pos(a), (self.pos(b) - self.pos(a)) / S);
+        let mut out = vec![];
+        for side in [-1.0f32, 1.0] {
+            for i in 0..5 {
+                let h = hash(e as i32, i, side as i32);
+                let at = |s: f32, l: f32| o + d * s + right(d) * side * (HW + l);
+                let s = 11.0 + i as f32 * 7.0;
+                match h % 8 {
+                    0..=3 => out.push((at(s, 0.8), Prop::Tree(h))),
+                    4 => out.push((at(s, 0.7), Prop::Post)),
+                    _ => {}
+                }
+                match (h >> 8) % 7 {
+                    0 => out.push((at(s + 3.0, 2.8), Prop::Cart)),
+                    1 | 2 => {
+                        for q in 0..2 + (h >> 12) % 3 {
+                            let mut b = Bike::new(at(s + 2.0 + q as f32 * 0.9, 2.6), right(d) * -side);
+                            b.lean = 0.1;
+                            out.push((b.pos, Prop::Parked(b, h.rotate_left(q * 5))));
+                        }
+                    }
+                    3 | 4 => out.push((at(s + 2.0, 2.4), Prop::Person(h >> 3))),
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
     pub fn zone(&self, p: Vec2) -> Zone {
         let node = self.nearest_node(p);
         let q = (p - self.pos(node)).abs();
@@ -234,6 +282,14 @@ impl Bike {
         let k = (dt * 9.0).min(1.0);
         self.steer += ((w * 0.45).clamp(-0.7, 0.7) - self.steer) * k;
         self.lean += ((w * self.speed * 0.045).clamp(-0.45, 0.45) - self.lean) * k;
+    }
+    /// Khoảng chồng lấn với vật tròn bán kính r đứng yên tại q và hướng đẩy ra.
+    pub fn overlap_disc(&self, q: Vec2, r: f32) -> Option<(f32, Vec2)> {
+        [0.45, -0.45].into_iter()
+            .map(|s| self.pos + self.dir() * s - q)
+            .map(|d| (0.38 + r - d.length(), d.try_normalize().unwrap_or(-self.dir())))
+            .filter(|x| x.0 > 0.0)
+            .max_by(|a, b| a.0.total_cmp(&b.0))
     }
     /// Khoảng chồng lấn giữa hai xe (mỗi xe là hai đĩa trước/sau) và hướng đẩy ra khỏi o.
     pub fn overlap(&self, o: &Bike) -> Option<(f32, Vec2)> {

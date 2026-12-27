@@ -18,12 +18,6 @@ pub fn shade(c: Color, f: f32) -> Color {
 pub fn fade(c: Color, a: f32) -> Color {
     Color::new(c.r, c.g, c.b, c.a * a)
 }
-fn hash(a: i32, b: i32, c: i32) -> u32 {
-    let mut h = (a as u32).wrapping_mul(0x9E3779B1) ^ (b as u32).wrapping_mul(0x85EBCA77) ^ (c as u32).wrapping_mul(0xC2B2AE3D);
-    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B3C6D);
-    h = (h ^ (h >> 12)).wrapping_mul(0x297A2D39);
-    h ^ (h >> 15)
-}
 
 pub fn window(title: &str) -> Conf {
     Conf { window_title: title.into(), window_width: 1280, window_height: 720, ..Default::default() }
@@ -367,32 +361,15 @@ fn ground(cam: &Cam, sim: &Sim) {
 
 fn scenery(cam: &Cam, map: &Map, out: &mut Vec<Obj>) {
     for e in map.open_edges() {
-        let (a, b) = map.ends(e);
-        let (o, d) = (map.pos(a), (map.pos(b) - map.pos(a)) / S);
-        for side in [-1.0f32, 1.0] {
-            for i in 0..5 {
-                let h = hash(e as i32, i, side as i32);
-                let at = |s: f32, l: f32| o + d * s + right(d) * side * (HW + l);
-                let s = 11.0 + i as f32 * 7.0;
-                if !cam.sees(at(s, 0.0), 10.0) { continue }
-                match h % 8 {
-                    0..=3 => out.push(Obj::Tree(at(s, 0.8), h)),
-                    4 => out.push(Obj::Post(at(s, 0.7))),
-                    _ => {}
-                }
-                if cam.k < 8.0 { continue }
-                match (h >> 8) % 7 {
-                    0 => out.push(Obj::Cart(at(s + 3.0, 2.8))),
-                    1 | 2 => {
-                        for q in 0..2 + (h >> 12) % 3 {
-                            let mut b = Bike::new(at(s + 2.0 + q as f32 * 0.9, 2.6), right(d) * -side);
-                            b.lean = 0.1;
-                            out.push(Obj::Bike(b, Look { rider: false, cargo: None, ..Look::from_seed(h.rotate_left(q * 5)) }));
-                        }
-                    }
-                    3 | 4 => out.push(Obj::Person(at(s + 2.0, 2.4), Look::from_seed(h >> 3).shirt)),
-                    _ => {}
-                }
+        for (p, prop) in map.props(e) {
+            if !cam.sees(p, 10.0) { continue }
+            match prop {
+                Prop::Tree(h) => out.push(Obj::Tree(p, h)),
+                Prop::Post => out.push(Obj::Post(p)),
+                _ if cam.k < 8.0 => {}
+                Prop::Cart => out.push(Obj::Cart(p)),
+                Prop::Parked(b, h) => out.push(Obj::Bike(b, Look { rider: false, cargo: None, ..Look::from_seed(h) })),
+                Prop::Person(h) => out.push(Obj::Person(p, Look::from_seed(h).shirt)),
             }
         }
     }
