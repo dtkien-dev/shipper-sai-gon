@@ -1,9 +1,11 @@
 mod game;
+mod save;
 use game::*;
 use macroquad::prelude::*;
 use pho::sim::*;
 use pho::sound::{mute_without_device, play, Sounds};
 use pho::view::*;
+use save::Save;
 
 fn vnd(v: i32) -> String {
     format!("{v}.000đ")
@@ -17,7 +19,8 @@ async fn main() {
     let mut playing = st.demo();
     let mut cam_at = g.me.pos;
     let mut acc = 0.0;
-    let mut best = 0;
+    let mut save = Save::load();
+    let mut record = false;
     loop {
         let start = is_key_pressed(KeyCode::Enter);
         if start && (!playing || g.over()) {
@@ -43,7 +46,10 @@ async fn main() {
                 g.step(&input);
                 acc -= DT;
             }
-            best = best.max(g.money);
+            if g.over() {
+                record = save.finish(g.money);
+                if !st.demo() { save.store() }
+            }
         }
         if g.honk > honk { play(&snd.horn, 0.35) }
         if g.fines > fines { play(&snd.whistle, 0.5) }
@@ -72,11 +78,14 @@ async fn main() {
                 "Leo lề, vượt đỏ, ngược chiều: nhanh hơn thật,".into(),
                 "nhưng CSGT thấy là phạt 150.000đ.".into(),
                 "Tông xe làm hỏng món, khách trừ tiền.".into(),
+                format!("Kỷ lục một ca: {}", vnd(save.best)),
                 "ENTER để bắt đầu ca 5 phút".into(),
             ]);
         } else if g.over() {
             st.card("HẾT CA", &[
-                format!("Thu nhập: {}   (cao nhất: {})", vnd(g.money), vnd(best)),
+                if record { format!("KỶ LỤC MỚI: {}!", vnd(g.money)) } else {
+                    format!("Thu nhập: {}   (cao nhất: {})", vnd(g.money), vnd(save.best))
+                },
                 format!("Giao xong {} đơn, trễ {} đơn", g.done, g.failed),
                 format!("Bị phạt {} lần, va quẹt {} lần", g.fines, g.bumps),
                 "ENTER để chạy ca mới".into(),
