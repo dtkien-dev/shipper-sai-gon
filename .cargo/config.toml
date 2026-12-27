@@ -1,0 +1,3 @@
+# Các hàm âm thanh và lưu trữ do JavaScript trên trang web cung cấp lúc chạy.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=--allow-undefined"]

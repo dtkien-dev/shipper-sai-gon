@@ -2,6 +2,7 @@ mod game;
 use game::*;
 use macroquad::prelude::*;
 use pho::sim::*;
+use pho::sound::{mute_without_device, play, Sounds};
 use pho::view::*;
 
 fn vnd(v: i32) -> String {
@@ -11,6 +12,7 @@ fn vnd(v: i32) -> String {
 #[macroquad::main(conf)]
 async fn main() {
     let mut st = Stage::new(640, 360);
+    let mut snd = Sounds::new().await;
     let mut g = Game::new(7);
     let mut playing = st.demo();
     let mut cam_at = g.me.pos;
@@ -33,7 +35,9 @@ async fn main() {
                 horn: is_key_down(KeyCode::Space),
             }
         };
-        if playing && !g.over() {
+        let (honk, fines) = (g.honk, g.fines);
+        let running = playing && !g.over();
+        if running {
             acc += get_frame_time().min(0.1);
             while acc >= DT {
                 g.step(&input);
@@ -41,6 +45,10 @@ async fn main() {
             }
             best = best.max(g.money);
         }
+        if g.honk > honk { play(&snd.horn, 0.35) }
+        if g.fines > fines { play(&snd.whistle, 0.5) }
+        let gas = if input.gas { 0.25 } else { 0.0 };
+        snd.engine(running.then(|| gas + 0.75 * g.me.speed.abs() / VMAX), get_frame_time());
 
         // Camera nhìn trước theo hướng chạy.
         cam_at = cam_at.lerp(g.me.pos + g.me.vel() * 0.8, (get_frame_time() * 3.0).min(1.0));
@@ -79,6 +87,7 @@ async fn main() {
 }
 
 fn conf() -> Conf {
+    mute_without_device();
     window("Shipper Sài Gòn")
 }
 

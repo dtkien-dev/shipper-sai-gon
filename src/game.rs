@@ -6,7 +6,7 @@ use pho::view::{AMBER, LIME2, RED2};
 pub const DT: f32 = 1.0 / 60.0;
 /// Bán kính nhận/giao hàng.
 pub const REACH: f32 = 3.5;
-const VMAX: f32 = 13.0;
+pub const VMAX: f32 = 13.0;
 /// Độ bám ngang của lốp (1/giây): càng lớn càng ít trượt.
 const GRIP: f32 = 9.0;
 const TRAFFIC: usize = 170;
