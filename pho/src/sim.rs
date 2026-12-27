@@ -62,6 +62,8 @@ pub struct Node {
 pub struct Edge {
     pub open: bool,
     pub median: bool,
+    /// Đoạn trũng, ngập khi mưa lớn.
+    pub low: bool,
 }
 
 /// Vật đứng yên trên vỉa hè, u32 là hạt giống để vẽ.
@@ -83,7 +85,7 @@ pub struct Map {
 
 impl Map {
     pub fn grid(nx: usize, ny: usize) -> Self {
-        let mut edges = vec![Edge { open: false, median: false }; nx * ny * 2];
+        let mut edges = vec![Edge { open: false, median: false, low: false }; nx * ny * 2];
         for j in 0..ny {
             for i in 0..nx {
                 edges[j * nx + i].open = i + 1 < nx;
@@ -343,6 +345,8 @@ pub struct Sim {
     /// Hướng CSGT đang nhìn. None nghĩa là nhìn mọi phía.
     pub gaze: Option<Vec2>,
     pub load: Vec<f32>,
+    /// Mực nước ở các đoạn trũng, 0..1.
+    pub flood: f32,
 }
 
 impl Sim {
@@ -350,7 +354,7 @@ impl Sim {
         let rng = RandGenerator::new();
         rng.srand(seed);
         let load = vec![0.0; map.edges.len()];
-        Sim { map, agents: vec![], bodies: vec![], time: 0.0, rng, crashes: vec![], gaze: None, load }
+        Sim { map, agents: vec![], bodies: vec![], time: 0.0, rng, crashes: vec![], gaze: None, load, flood: 0.0 }
     }
 
     pub fn rand(&self, lo: f32, hi: f32) -> f32 {
@@ -406,6 +410,16 @@ impl Sim {
             opts.push(n);
         }
         if opts.is_empty() { from } else { opts[self.pick(opts.len())] }
+    }
+
+    /// Độ ngập tại p, 0..1: sâu nhất giữa đoạn trũng, vỉa hè cao nên luôn khô.
+    pub fn water(&self, p: Vec2) -> f32 {
+        if self.flood <= 0.0 { return 0.0 }
+        let Some((e, d)) = self.map.edge_at(p).filter(|&(e, _)| self.map.edges[e].low) else { return 0.0 };
+        let r = p - self.map.pos(self.map.ends(e).0);
+        let s = r.dot(d);
+        if r.dot(right(d)).abs() > HW { return 0.0 }
+        self.flood * ((s.min(S - s) - STOP) / 7.0).clamp(0.0, 1.0)
     }
 
     /// CSGT ở ngã tư n có nhìn thấy điểm p không.
@@ -475,7 +489,7 @@ impl Sim {
         let line = S - STOP - s;
         let watched = self.watched(a.to, me.pos);
 
-        let mut vlim = a.vmax;
+        let mut vlim = a.vmax * (1.0 - 0.45 * self.water(me.pos));
         let runs = a.nerve > 0.88 && a.wait > 4.0 && !watched;
         if line > -1.0 && !map.may_go(a.to, d, self.time) && !runs {
             vlim = vlim.min((8.0 * (line - 0.8).max(0.0)).sqrt());

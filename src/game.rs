@@ -11,6 +11,9 @@ pub const VMAX: f32 = 13.0;
 const GRIP: f32 = 9.0;
 const TRAFFIC: usize = 170;
 const FINE: i32 = 150;
+const SHIFT: f32 = 300.0;
+/// Mỗi ca có một cơn mưa dài chừng này giây.
+const SHOWER: f32 = 110.0;
 
 /// Cấp độ của từng món trong UPGRADES, 0 là đồ zin.
 pub type Gear = [i32; 3];
@@ -77,6 +80,10 @@ pub struct Game {
     yaw: f32,
     /// Độ rung màn hình sau cú va, 0..1.
     pub jolt: f32,
+    /// Độ nặng hạt của cơn mưa, 0..1.
+    pub rain: f32,
+    /// Mưa bắt đầu sau bao nhiêu giây từ đầu ca.
+    rain_at: f32,
     bump_cd: f32,
     cop_timer: f32,
     /// Ngã tư đang đi qua và lúc vào có vượt đỏ không.
@@ -89,14 +96,20 @@ impl Game {
         for (n, node) in map.nodes.iter_mut().enumerate() {
             node.control = Control::Timed(n as f32 * 7.0);
         }
-        let sim = Sim::new(map, seed);
+        let mut sim = Sim::new(map, seed);
+        let roads: Vec<usize> = sim.map.open_edges().collect();
+        for _ in 0..10 {
+            let e = roads[sim.pick(roads.len())];
+            sim.map.edges[e].low = true;
+        }
         let me = Bike::new(vec2(2.5 * S, 2.0 * S + 3.0), Vec2::X);
         let mut g = Game {
             order: new_order(&sim, me.pos), sim, me, gear: gear.map(|l| l as f32),
-            carrying: false, money: 0, left: 300.0, done: 0, failed: 0, fines: 0, bumps: 0,
+            carrying: false, money: 0, left: SHIFT, done: 0, failed: 0, fines: 0, bumps: 0,
             cops: vec![], held: 0.0, honk: 0.0, toast: (String::new(), 0.0, AMBER),
-            grace: 0.0, slip: 0.0, yaw: 0.0, jolt: 0.0, bump_cd: 0.0, cop_timer: 0.0, inside: None,
+            grace: 0.0, slip: 0.0, yaw: 0.0, jolt: 0.0, rain: 0.0, rain_at: 0.0, bump_cd: 0.0, cop_timer: 0.0, inside: None,
         };
+        g.rain_at = g.sim.rand(30.0, 120.0);
         g.sim.bodies = vec![g.me];
         for _ in 0..TRAFFIC * 3 { g.fill(8.0) }
         g
@@ -132,6 +145,7 @@ impl Game {
         for t in [&mut self.held, &mut self.honk, &mut self.grace, &mut self.bump_cd, &mut self.jolt, &mut self.toast.1] {
             *t = (*t - DT).max(0.0);
         }
+        self.weather();
         self.patrol();
         self.drive(i);
         self.sim.bodies.clear();
@@ -152,6 +166,16 @@ impl Game {
         self.deliver();
     }
 
+    /// Mưa tạnh rồi nước còn rút chậm, nên đường ngập lâu hơn mưa.
+    fn weather(&mut self) {
+        let t = SHIFT - self.left;
+        let raining = (self.rain_at..self.rain_at + SHOWER).contains(&t);
+        if raining && self.rain == 0.0 { self.say("Mưa rồi! Đường trơn, coi chừng đoạn ngập", AMBER) }
+        self.rain = (self.rain + if raining { DT } else { -DT } / 8.0).clamp(0.0, 1.0);
+        let rise = (self.rain - self.sim.flood).clamp(-DT / 60.0, DT / 25.0);
+        self.sim.flood += rise;
+    }
+
     /// Vận tốc thật của xe, gồm cả phần trượt ngang.
     fn vel(&self) -> Vec2 {
         self.me.vel() + right(self.me.dir()) * self.slip
@@ -169,11 +193,12 @@ impl Game {
         }
         if i.horn && self.honk <= 0.0 { self.honk = 0.6 }
         let [engine, tires, _] = self.gear;
+        let (rain, water) = (self.rain, self.sim.water(self.me.pos));
         let b = &mut self.me;
         let walk = self.sim.map.zone(b.pos) == Zone::Walk;
-        let top = (VMAX + engine) * if walk { 0.6 } else { 1.0 };
+        let top = (VMAX + engine) * if walk { 0.6 } else { 1.0 - 0.55 * water };
         let acc = if i.brake {
-            if b.speed > 0.0 { -14.0 * (1.0 + tires * 0.1) } else { -3.0 }
+            if b.speed > 0.0 { -14.0 * (1.0 + tires * 0.1) * (1.0 - 0.35 * rain) } else { -3.0 }
         } else if i.gas && b.speed < top {
             // Bốc ở ga đầu, đuối dần khi gần tốc độ tối đa.
             (8.0 + engine) * (1.0 - b.speed / top) + 0.8
@@ -191,7 +216,7 @@ impl Game {
         let mut v = self.vel();
         self.me.turn(self.yaw, DT);
         self.set_vel(v);
-        self.slip *= 1.0 - GRIP * (1.0 + tires * 0.2) * DT;
+        self.slip *= 1.0 - GRIP * (1.0 + tires * 0.2) * (1.0 - 0.6 * rain) * DT;
         v = self.vel();
         // Chạm tường: mất phần vận tốc đâm vào tường, trượt theo cạnh còn đi được.
         let p = self.me.pos;
@@ -528,5 +553,44 @@ mod tests {
             g.order.food
         };
         assert!(food([0; 3]) < food([0, 0, 3]) && food([0, 0, 3]) < 1.0);
+    }
+
+    #[test]
+    fn rain_makes_roads_slippery_and_floods_only_the_low_ones() {
+        let mut g = Game::new(5, [0; 3]);
+        g.sim.agents.clear();
+        let mid = |g: &Game, low: bool| {
+            let map = &g.sim.map;
+            let e = map.open_edges().find(|&e| map.edges[e].low == low).unwrap();
+            let (a, b) = map.ends(e);
+            (map.pos(a).lerp(map.pos(b), 0.5), map.pos(b) - map.pos(a))
+        };
+        // Chạy hết ga giữa đoạn đường rồi bẻ lái: (tốc độ đạt được, độ trượt ngang).
+        let ride = |g: &mut Game, low: bool| {
+            let (p, d) = mid(g, low);
+            g.me = Bike::new(p, d / S);
+            (g.slip, g.yaw) = (0.0, 0.0);
+            for _ in 0..180 {
+                g.me.pos = p;
+                g.drive(&Input { gas: true, ..Default::default() });
+            }
+            let v = g.me.speed;
+            for _ in 0..20 { g.drive(&Input { gas: true, right: true, ..Default::default() }) }
+            (v, g.slip.abs())
+        };
+        let dry = ride(&mut g, false);
+        assert_eq!(ride(&mut g, true).0, dry.0);
+        let run = |g: &mut Game, secs: f32| for _ in 0..(secs / DT) as usize {
+            g.left -= DT;
+            g.weather();
+        };
+        let wait = g.rain_at + 60.0;
+        run(&mut g, wait);
+        assert_eq!((g.rain, g.sim.water(mid(&g, false).0)), (1.0, 0.0));
+        assert!(g.sim.water(mid(&g, true).0) > 0.9);
+        assert!(ride(&mut g, false).1 > dry.1 * 1.4, "mưa phải trơn hơn");
+        assert!(ride(&mut g, true).0 < dry.0 * 0.6, "ngập phải chậm lại");
+        run(&mut g, SHOWER + 30.0);
+        assert_eq!((g.rain, g.sim.flood), (0.0, 0.0));
     }
 }

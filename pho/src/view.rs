@@ -8,6 +8,7 @@ pub const AMBER: Color = Color::new(1.0, 0.8, 0.25, 1.0);
 pub const RED2: Color = Color::new(0.92, 0.27, 0.24, 1.0);
 pub const LIME2: Color = Color::new(0.4, 0.86, 0.42, 1.0);
 pub const CREAM: Color = Color::new(1.0, 0.96, 0.85, 1.0);
+pub const WATER: Color = Color::new(0.42, 0.5, 0.5, 1.0);
 
 pub fn rgb(h: u32) -> Color {
     Color::from_rgba((h >> 16) as u8, (h >> 8) as u8, h as u8, 255)
@@ -253,7 +254,20 @@ pub fn world(cam: &Cam, sim: &Sim, mut objs: Vec<Obj>) {
     objs.sort_by(|a, b| a.key().total_cmp(&b.key()));
     for o in &objs {
         match o {
-            Obj::Bike(b, l) => bike(cam, b, l),
+            Obj::Bike(b, l) => {
+                bike(cam, b, l);
+                // Nước ngập ngang bánh, xe chạy thì rẽ sóng về phía sau.
+                let deep = sim.water(b.pos);
+                if deep > 0.0 {
+                    cam.blob(b.pos, 1.0, fade(WATER, 0.55 * deep));
+                    let foam = fade(CREAM, deep * (b.speed.abs() / 6.0).min(0.7));
+                    for side in [-1.0, 1.0] {
+                        let q = |back: f32, out: f32| cam.p(b.pos - b.dir() * back + right(b.dir()) * side * out, 0.0);
+                        let (a, c) = (q(-0.7, 0.2), q(1.6, 1.1));
+                        draw_line(a.x, a.y, c.x, c.y, 1.0, foam);
+                    }
+                }
+            }
             Obj::Tree(p, s) => tree(cam, *p, *s),
             Obj::Lot(c, w, s) => lot(cam, *c, *w, *s),
             Obj::Cop(p, d) => cop(cam, *p, *d),
@@ -337,6 +351,20 @@ fn ground(cam: &Cam, sim: &Sim) {
             cam.strip(o, d, (STOP + 0.2, S - STOP - 0.2), (-0.2, 0.2), rgb(0x5f8f45));
         }
         for l in [-HW + 0.3, HW - 0.3] { cam.strip(o, d, (STOP, S - STOP), (l - 0.06, l + 0.06), paint) }
+        if !map.edges[e].low || sim.flood <= 0.0 { continue }
+        for i in 0..S as i32 {
+            let s = i as f32;
+            let deep = sim.water(o + d * (s + 0.5));
+            if deep <= 0.0 || !cam.sees(o + d * s, 8.0) { continue }
+            cam.strip(o, d, (s, s + 1.0), (-HW, HW), fade(WATER, 0.8 * deep));
+            // Gợn sóng lăn tăn trôi ngang rồi biến mất.
+            for k in 0..3 {
+                let t = sim.time * 0.5 + hash(i, k, e as i32) as f32 % 100.0 / 100.0;
+                let l = hash(i, k, t as i32) as f32 % 90.0 / 10.0 - 4.5;
+                let c = fade(CREAM, 0.35 * deep * (1.0 - (t.fract() * 2.0 - 1.0).abs()));
+                cam.strip(o, d, (s + 0.4, s + 0.5), (l, l + 0.8), c);
+            }
+        }
     }
     for &(n, c) in &nodes {
         if !cam.sees(c, 14.0) { continue }
@@ -355,6 +383,27 @@ fn ground(cam: &Cam, sim: &Sim) {
             };
             let t = if fine { 0.35 } else { 0.9 };
             cam.strip(c, d, (STOP - 0.3, STOP - 0.3 + t), (-HW + 0.4, -0.2), col);
+        }
+    }
+}
+
+/// Màn mưa phủ lên cảnh, amount 0..1.
+pub fn rain(st: &Stage, t: f32, amount: f32) {
+    if amount <= 0.0 { return }
+    draw_rectangle(0.0, 0.0, st.w, st.h, fade(rgb(0x16243f), 0.3 * amount));
+    let area = vec2(st.w + 80.0, st.h + 20.0);
+    for i in 0..(220.0 * amount) as i32 {
+        let r = |k: i32| hash(i, k, 71) as f32 % 1000.0 / 1000.0;
+        let fall = r(1) * area.y + t * (420.0 + 160.0 * r(2));
+        let (x, y) = ((r(0) * area.x - fall * 0.25).rem_euclid(area.x) - 20.0, fall % area.y - 10.0);
+        draw_line(x, y, x - 3.0, y + 12.0, 1.0, fade(rgb(0xc4d8ea), 0.45));
+        // Giọt nước bắn trên mặt đất.
+        if i % 3 == 0 {
+            let u = t * 3.0 + r(3);
+            let q = |k: i32| hash(i, u as i32, k) as f32 % 1000.0 / 1000.0;
+            let size = 1.0 + u.fract() * 3.0;
+            draw_ellipse_lines((q(4) * st.w).round(), (q(5) * st.h).round(), size, size * 0.5, 0.0, 1.0,
+                fade(rgb(0xc4d8ea), 0.5 * (1.0 - u.fract())));
         }
     }
 }

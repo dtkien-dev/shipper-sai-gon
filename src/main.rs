@@ -75,6 +75,7 @@ async fn main() {
             objs.push(Obj::Cop(c.pos, (g.me.pos - c.pos).normalize_or_zero()));
         }
         world(&cam, &g.sim, objs);
+        rain(&st, g.sim.time, g.rain);
         overlay(&st, &cam, &g);
         if !playing {
             let mut lines = vec![
@@ -169,7 +170,7 @@ fn minimap(st: &Stage, g: &Game, target: Vec2, col: Color) {
     for e in map.open_edges() {
         let (a, b) = map.ends(e);
         let (a, b) = (o + map.pos(a) * k, o + map.pos(b) * k);
-        draw_line(a.x, a.y, b.x, b.y, 3.0, rgb(0x6d6a78));
+        draw_line(a.x, a.y, b.x, b.y, 3.0, if map.edges[e].low && g.sim.flood > 0.2 { rgb(0x4aa3d8) } else { rgb(0x6d6a78) });
     }
     let dot = |p: Vec2, c: Color| draw_rectangle((o.x + p.x * k).round() - 2.0, (o.y + p.y * k).round() - 2.0, 5.0, 5.0, c);
     for c in &g.cops { dot(c.pos, rgb(0xe8cf90)) }
