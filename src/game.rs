@@ -237,7 +237,8 @@ impl Game {
                 let rel = (vel - a.bike.vel()).length();
                 let p = self.me.pos + dir * pen;
                 if self.sim.map.zone(p) != Zone::Block { self.me.pos = p }
-                hit = hit.max(rel);
+                // Đứng yên hay bị húc từ sau thì không phải lỗi của mình, món không đổ.
+                if vel.length() > 1.0 && vel.dot(dir) < 0.5 { hit = hit.max(rel) }
                 a.bike.speed *= 0.5;
             }
         }
@@ -524,6 +525,24 @@ mod tests {
     }
 
     #[test]
+    fn being_hit_while_stopped_or_from_behind_is_not_the_riders_fault() {
+        // (tốc độ mình, tốc độ xe kia, xe kia ở phía trước?, có tính va quẹt không)
+        for (mine, other, ahead, bump) in [(0.0, 8.0, false, 0), (4.0, 9.0, false, 0), (8.0, 0.0, true, 1)] {
+            let mut g = Game::new(5, [0; 3]);
+            g.carrying = true;
+            g.sim.agents.truncate(1);
+            g.me = Bike::new(g.sim.map.pos(8) + vec2(20.0, 3.0), Vec2::X);
+            g.me.speed = mine;
+            let npc = &mut g.sim.agents[0].bike;
+            *npc = Bike::new(g.me.pos + Vec2::X * if ahead { 1.4 } else { -1.4 }, Vec2::X);
+            npc.speed = other;
+            g.collide();
+            assert_eq!(g.bumps, bump, "mình {mine}, xe kia {other}");
+            assert_eq!(g.order.food < 1.0, bump > 0);
+        }
+    }
+
+    #[test]
     fn upgrades_make_the_bike_faster_and_the_box_safer() {
         let ride = |gear: Gear| {
             let mut g = Game::new(5, gear);
@@ -547,7 +566,8 @@ mod tests {
             let mut g = Game::new(5, gear);
             g.carrying = true;
             g.sim.agents.truncate(1);
-            g.me.pos = g.sim.agents[0].bike.pos;
+            let npc = g.sim.agents[0].bike;
+            g.me = Bike::new(npc.pos - npc.dir() * 1.2, npc.dir());
             g.me.speed = 25.0;
             g.collide();
             g.order.food
