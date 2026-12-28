@@ -37,6 +37,10 @@ if (NativeAudio) window.AudioContext = class extends NativeAudio {
 for (const type of ["touchend", "pointerup", "keydown"]) {
   addEventListener(type, () => contexts.forEach((c) => { if (c.state !== "running") c.resume().catch(() => {}); }), true);
 }
+// Tab ẩn thì game ngừng vẽ nên không tự tắt tiếng máy được.
+document.addEventListener("visibilitychange", () => {
+  contexts.forEach((c) => (document.hidden ? c.suspend() : c.resume()).catch(() => {}));
+});
 </script>
 <!-- Gói JS của macroquad gán biến này mà quên khai báo. -->
 <script>var register_plugin;</script>

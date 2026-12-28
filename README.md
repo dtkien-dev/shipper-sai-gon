@@ -15,6 +15,7 @@ Chơi ngay trên trình duyệt, máy tính hoặc điện thoại xoay ngang: h
 
 Điều khiển: W/S ga và phanh, A/D bẻ lái, SPACE bấm còi, ENTER bắt đầu,
 1/2/3 nâng cấp xe giữa các ca, ESC mở cài đặt (và tạm dừng).
+Chuyển sang cửa sổ hoặc tab khác thì ca tự tạm dừng.
 Trên màn hình cảm ứng, nút lái tự hiện từ lần chạm đầu tiên.
 
 Chụp ảnh khi bot tự chơi (10 giây rồi thoát): `PHO_DEMO=10:shot.png cargo run --release`

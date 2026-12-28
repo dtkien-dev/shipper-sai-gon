@@ -2,6 +2,7 @@ mod game;
 mod menu;
 mod save;
 use game::*;
+use macroquad::input::utils::{register_input_subscriber, repeat_all_miniquad_input};
 use macroquad::prelude::*;
 use menu::Pick;
 use pho::sim::*;
@@ -11,6 +12,18 @@ use save::Save;
 
 fn vnd(v: i32) -> String {
     format!("{v}.000đ")
+}
+
+/// Ghi nhận lúc cửa sổ hay tab mất tiêu điểm.
+#[derive(Default)]
+struct Away(bool);
+
+impl miniquad::EventHandler for Away {
+    fn update(&mut self) {}
+    fn draw(&mut self) {}
+    fn window_minimized_event(&mut self) {
+        self.0 = true;
+    }
 }
 
 #[macroquad::main(conf)]
@@ -28,9 +41,13 @@ async fn main() {
     let mut settings: Option<usize> = None;
     // Bật từ lần chạm đầu tiên, máy bàn không bao giờ thấy nút lái.
     let mut touch = false;
+    let focus = register_input_subscriber();
     loop {
         touch |= !touches().is_empty();
         let idle = !playing || g.over();
+        let mut away = Away::default();
+        repeat_all_miniquad_input(&mut away, focus);
+        if away.0 && !idle && !st.demo() { settings = settings.or(Some(0)) }
         if is_key_pressed(KeyCode::Escape) || pick == Some(Pick::Settings) {
             settings = if settings.is_none() { Some(0) } else { None };
         } else if idle && settings.is_none() {
