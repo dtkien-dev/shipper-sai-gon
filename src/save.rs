@@ -18,7 +18,7 @@ const FIELDS: usize = 8;
 /// Số nấc âm lượng.
 const LOUD: i32 = 5;
 /// Giá lên từng cấp, nghìn đồng.
-const PRICES: [i32; 3] = [150, 300, 600];
+const PRICES: [i32; 3] = [100, 200, 300];
 const TOP: i32 = PRICES.len() as i32;
 
 impl Save {
@@ -158,13 +158,13 @@ mod tests {
 
     #[test]
     fn upgrades_cost_savings_and_stop_at_the_top_level() {
-        let mut s = Save { purse: 460, ..Default::default() };
+        let mut s = Save { purse: 310, ..Default::default() };
         assert!(s.buy(1) && s.buy(1));
         assert_eq!((s.purse, s.gear), (10, [0, 2, 0]));
         assert!(!s.buy(1) && !s.buy(0), "không đủ tiền");
         s.purse = 9999;
         assert!(s.buy(1) && !s.buy(1), "hết cấp");
-        assert_eq!(s.purse, 9999 - 600);
+        assert_eq!(s.purse, 9999 - 300);
         s.finish(-20000);
         assert_eq!(s.purse, 0);
     }
