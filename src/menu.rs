@@ -1,5 +1,5 @@
 //! Màn hình ngoài lúc lái: tiêu đề, hết ca, cài đặt; và nút lái cho màn hình cảm ứng.
-use crate::game::{Game, Input, UPGRADES};
+use crate::game::{Game, Input, FINE, UPGRADES};
 use crate::save::Save;
 use crate::vnd;
 use macroquad::prelude::*;
@@ -77,7 +77,7 @@ pub fn title(st: &Stage, save: &Save, touch: bool) -> Option<Pick> {
         keys,
         "Nhận món, giao cho khách trước khi nguội.",
         "Leo lề, vượt đỏ, ngược chiều: nhanh hơn thật,",
-        "nhưng CSGT thấy là phạt 150.000đ.",
+        &format!("nhưng CSGT thấy là phạt {}.", vnd(FINE)),
         "Tông xe làm hỏng món, khách trừ tiền.",
         &format!("Kỷ lục một ca: {}", vnd(save.best)),
     ].into_iter().enumerate() {

@@ -10,7 +10,7 @@ pub const VMAX: f32 = 13.0;
 /// Độ bám ngang của lốp (1/giây): càng lớn càng ít trượt.
 const GRIP: f32 = 9.0;
 const TRAFFIC: usize = 170;
-const FINE: i32 = 150;
+pub const FINE: i32 = 80;
 const SHIFT: f32 = 300.0;
 /// Mỗi ca có một cơn mưa dài chừng này giây.
 const SHOWER: f32 = 110.0;
