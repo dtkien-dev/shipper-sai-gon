@@ -3,8 +3,8 @@ use crate::game::Gear;
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Save {
-    /// Thu nhập cao nhất trong một ca, nghìn đồng.
-    pub best: i32,
+    /// Thu nhập cao nhất trong một ca ở từng mức độ khó, nghìn đồng.
+    pub best: [i32; 3],
     /// Tiền dành dụm để nâng cấp xe.
     pub purse: i32,
     pub gear: Gear,
@@ -12,9 +12,14 @@ pub struct Save {
     quiet: [i32; 2],
     /// Tắt rung màn hình.
     pub steady: bool,
+    /// Mức độ khó chọn lần trước.
+    pub level: usize,
+    /// Lái theo hướng trên màn hình thay vì theo đầu xe.
+    pub screen: bool,
+    pub english: bool,
 }
 
-const FIELDS: usize = 8;
+const FIELDS: usize = 13;
 /// Số nấc âm lượng.
 const LOUD: i32 = 5;
 /// Giá lên từng cấp, nghìn đồng.
@@ -24,17 +29,20 @@ const TOP: i32 = PRICES.len() as i32;
 impl Save {
     /// Dữ liệu thiếu hoặc hỏng thì coi như 0.
     fn from_nums(v: [i32; FIELDS]) -> Self {
-        let [best, purse, a, b, c, horn, engine, steady] = v.map(|n| n.max(0));
+        // Kỷ lục từ trước khi có mức độ khó được tính cho mức trung bình.
+        let [medium, purse, a, b, c, horn, engine, steady, level, screen, easy, hard, english] = v.map(|n| n.max(0));
         Save {
-            best, purse, gear: [a, b, c].map(|n| n.min(TOP)),
+            best: [easy, medium, hard], purse, gear: [a, b, c].map(|n| n.min(TOP)),
             quiet: [horn, engine].map(|n| n.min(LOUD)), steady: steady > 0,
+            level: level.min(2) as usize, screen: screen > 0, english: english > 0,
         }
     }
 
     fn nums(&self) -> [i32; FIELDS] {
         let [a, b, c] = self.gear;
         let [horn, engine] = self.quiet;
-        [self.best, self.purse, a, b, c, horn, engine, self.steady as i32]
+        let [easy, medium, hard] = self.best;
+        [medium, self.purse, a, b, c, horn, engine, self.steady as i32, self.level as i32, self.screen as i32, easy, hard, self.english as i32]
     }
 
     pub fn load() -> Self {
@@ -46,9 +54,9 @@ impl Save {
     }
 
     /// Ghi nhận kết quả một ca; true nếu là kỷ lục mới.
-    pub fn finish(&mut self, money: i32) -> bool {
-        let record = money > self.best;
-        self.best = self.best.max(money);
+    pub fn finish(&mut self, money: i32, level: usize) -> bool {
+        let record = money > self.best[level];
+        self.best[level] = self.best[level].max(money);
         self.purse = (self.purse + money).max(0);
         record
     }
@@ -133,25 +141,26 @@ mod tests {
         let file = dir.join("a/save.txt");
         assert_eq!(Save::from_nums(store::read_at(&file)), Save::default());
         let mut s = Save::default();
-        assert!(s.finish(250));
-        assert!(!s.finish(90));
+        assert!(s.finish(250, 0));
+        assert!(!s.finish(90, 0));
+        assert!(s.finish(90, 2), "mỗi mức một kỷ lục");
         store::write_at(&file, s.nums()).unwrap();
         assert_eq!(Save::from_nums(store::read_at(&file)), s);
         std::fs::write(&file, "rác -5").unwrap();
         assert_eq!(Save::from_nums(store::read_at(&file)), Save::default());
         std::fs::write(&file, "312").unwrap();
-        assert_eq!(Save::from_nums(store::read_at(&file)), Save { best: 312, ..Default::default() });
+        assert_eq!(Save::from_nums(store::read_at(&file)), Save { best: [0, 312, 0], ..Default::default() });
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn settings_are_kept_and_old_saves_start_loud() {
-        let mut s = Save::from_nums([312, 40, 1, 0, 0, 0, 0, 0]);
+        let mut s = Save::from_nums([312, 40, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!((s.volume(0), s.volume(1), s.steady), (1.0, 1.0, false));
         s.adjust(0, 1);
         assert_eq!(s.volume(0), 1.0);
         for _ in 0..9 { s.adjust(1, -1) }
-        s.steady = true;
+        (s.steady, s.level, s.screen, s.english) = (true, 2, true, true);
         assert_eq!((s.volume(0), s.volume(1)), (1.0, 0.0));
         assert_eq!(Save::from_nums(s.nums()), s);
     }
@@ -165,7 +174,7 @@ mod tests {
         s.purse = 9999;
         assert!(s.buy(1) && !s.buy(1), "hết cấp");
         assert_eq!(s.purse, 9999 - 300);
-        s.finish(-20000);
+        s.finish(-20000, 1);
         assert_eq!(s.purse, 0);
     }
 }

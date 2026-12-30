@@ -61,7 +61,6 @@ pub struct Node {
 #[derive(Clone, Copy)]
 pub struct Edge {
     pub open: bool,
-    pub median: bool,
     /// Đoạn trũng, ngập khi mưa lớn.
     pub low: bool,
 }
@@ -85,7 +84,7 @@ pub struct Map {
 
 impl Map {
     pub fn grid(nx: usize, ny: usize) -> Self {
-        let mut edges = vec![Edge { open: false, median: false, low: false }; nx * ny * 2];
+        let mut edges = vec![Edge { open: false, low: false }; nx * ny * 2];
         for j in 0..ny {
             for i in 0..nx {
                 edges[j * nx + i].open = i + 1 < nx;
@@ -230,32 +229,79 @@ impl Map {
         }
     }
 
-    /// Bước kế tiếp trên đường ngắn nhất, `load` là số xe trên từng cạnh.
-    pub fn next_hop(&self, from: usize, dest: usize, load: &[f32]) -> Option<usize> {
-        if from == dest { return None }
-        // Bellman-Ford từ đích: đồ thị chỉ vài chục nút.
+    /// Quãng đường ngắn nhất từ mọi ngã tư tới các ngã tư gốc (kèm quãng cộng thêm), f32::MAX là không tới được.
+    pub fn dists(&self, seeds: &[(usize, f32)]) -> Vec<f32> {
+        // Bellman-Ford: đồ thị chỉ vài chục nút.
         let mut dist = vec![f32::MAX; self.nodes.len()];
-        dist[dest] = 0.0;
-        let cost = |e: usize| 1.0 + load.get(e).copied().unwrap_or(0.0) / 25.0;
+        for &(n, d) in seeds { dist[n] = d }
         loop {
             let mut changed = false;
             for e in self.open_edges() {
                 let (a, b) = self.ends(e);
-                let c = cost(e);
                 for (u, v) in [(a, b), (b, a)] {
-                    if dist[v] < f32::MAX && dist[v] + c < dist[u] - 1e-4 {
-                        dist[u] = dist[v] + c;
+                    if dist[v] < f32::MAX && dist[v] + S < dist[u] - 1e-3 {
+                        dist[u] = dist[v] + S;
                         changed = true;
                     }
                 }
             }
-            if !changed { break }
+            if !changed { return dist }
         }
-        self.neighbors(from)
-            .into_iter()
-            .filter(|&m| dist[m] < f32::MAX)
-            .min_by(|&a, &b| (dist[a] + cost(self.edge(from, a))).total_cmp(&(dist[b] + cost(self.edge(from, b)))))
     }
+
+    /// Các ngã tư lần lượt đi qua từ p tới t (t nằm trên một đoạn đường). Rỗng nếu cùng đoạn.
+    /// `d` là hướng đầu xe, để không đổi ý quay đầu liên tục.
+    pub fn route(&self, p: Vec2, d: Vec2, t: Vec2) -> Vec<usize> {
+        let Some((te, _)) = self.edge_at(t) else { return vec![] };
+        let (ta, tb) = self.ends(te);
+        let last = |n: usize| self.pos(n).distance(t);
+        let dist = self.dists(&[(ta, last(ta)), (tb, last(tb))]);
+        let mut n = match self.edge_at(p) {
+            Some((e, _)) if e == te => return vec![],
+            Some((e, _)) => {
+                let (a, b) = self.ends(e);
+                let cost = |m: usize| {
+                    let r = self.pos(m) - p;
+                    dist[m] + r.length() - 12.0 * r.normalize_or_zero().dot(d)
+                };
+                if cost(a) < cost(b) { a } else { b }
+            }
+            None => self.nearest_node(p),
+        };
+        let mut out = vec![n];
+        while !((n == ta || n == tb) && last(n) <= dist[n]) {
+            let Some(m) = self.neighbors(n).into_iter().min_by(|&a, &b| dist[a].total_cmp(&dist[b])) else { break };
+            if dist[m] >= dist[n] { break }
+            n = m;
+            out.push(n);
+        }
+        out
+    }
+
+    /// Đường đi từ p tới t dọc theo tim đường.
+    pub fn path(&self, p: Vec2, d: Vec2, t: Vec2) -> Vec<Vec2> {
+        let center = |q: Vec2| self.edge_at(q).map_or(self.pos(self.nearest_node(q)), |(e, axis)| {
+            let o = self.pos(self.ends(e).0);
+            o + axis * (q - o).dot(axis)
+        });
+        let mut out = vec![center(p)];
+        out.extend(self.route(p, d, t).into_iter().map(|n| self.pos(n)));
+        out.push(center(t));
+        out
+    }
+
+    /// Cột đèn tín hiệu ở ngã tư n, kèm hướng xe mà nó điều khiển.
+    pub fn lamps(&self, n: usize) -> Vec<(Vec2, Vec2)> {
+        let c = self.pos(n);
+        self.neighbors(n).into_iter().map(|m| {
+            let d = (c - self.pos(m)) / S;
+            (c + (right(d) - d) * (HW + 0.8), d)
+        }).collect()
+    }
+}
+
+pub fn length(path: &[Vec2]) -> f32 {
+    path.windows(2).map(|w| w[0].distance(w[1])).sum()
 }
 
 /// Dáng xe để vẽ; mô phỏng chỉ đọc pos/heading/speed.
@@ -321,16 +367,8 @@ pub struct Agent {
     pub from: usize,
     pub to: usize,
     next: usize,
-    pub dest: Option<usize>,
     pub wait: f32,
     pub curb: bool,
-    /// Vượt đèn đỏ lần gần nhất, dùng để CSGT phạt.
-    pub ran_red: bool,
-    /// Bị giữ lại (đang bị phạt) trong bao nhiêu giây nữa.
-    pub held: f32,
-    /// Đã đi tới ngã tư đích.
-    pub arrived: bool,
-    pub age: f32,
 }
 
 pub struct Sim {
@@ -340,11 +378,6 @@ pub struct Sim {
     pub bodies: Vec<Bike>,
     pub time: f32,
     pub rng: RandGenerator,
-    /// Vị trí các cú va mạnh trong bước vừa rồi.
-    pub crashes: Vec<Vec2>,
-    /// Hướng CSGT đang nhìn. None nghĩa là nhìn mọi phía.
-    pub gaze: Option<Vec2>,
-    pub load: Vec<f32>,
     /// Mực nước ở các đoạn trũng, 0..1.
     pub flood: f32,
 }
@@ -353,8 +386,7 @@ impl Sim {
     pub fn new(map: Map, seed: u64) -> Self {
         let rng = RandGenerator::new();
         rng.srand(seed);
-        let load = vec![0.0; map.edges.len()];
-        Sim { map, agents: vec![], bodies: vec![], time: 0.0, rng, crashes: vec![], gaze: None, load, flood: 0.0 }
+        Sim { map, agents: vec![], bodies: vec![], time: 0.0, rng, flood: 0.0 }
     }
 
     pub fn rand(&self, lo: f32, hi: f32) -> f32 {
@@ -366,7 +398,7 @@ impl Sim {
     }
 
     /// Thả một xe trên cạnh from→to, cách from s mét. False nếu chỗ đó đã có xe.
-    pub fn spawn(&mut self, from: usize, to: usize, s: f32, dest: Option<usize>) -> bool {
+    pub fn spawn(&mut self, from: usize, to: usize, s: f32) -> bool {
         let d = (self.map.pos(to) - self.map.pos(from)) / S;
         let lane = self.rand(0.9, 4.2);
         let pos = self.map.pos(from) + d * s + right(d) * lane;
@@ -385,23 +417,15 @@ impl Sim {
             from,
             to,
             next: to,
-            dest,
             wait: 0.0,
             curb: false,
-            ran_red: false,
-            held: 0.0,
-            arrived: false,
-            age: 0.0,
         };
-        a.next = self.choose_next(from, to, dest);
+        a.next = self.choose_next(from, to);
         self.agents.push(a);
         true
     }
 
-    fn choose_next(&self, from: usize, at: usize, dest: Option<usize>) -> usize {
-        if let Some(n) = dest.and_then(|d| self.map.next_hop(at, d, &self.load)) {
-            return n;
-        }
+    fn choose_next(&self, from: usize, at: usize) -> usize {
         let mut opts = self.map.neighbors(at);
         opts.retain(|&n| n != from);
         // Đi thẳng được ưu tiên gấp đôi.
@@ -425,26 +449,18 @@ impl Sim {
     /// CSGT ở ngã tư n có nhìn thấy điểm p không.
     pub fn watched(&self, n: usize, p: Vec2) -> bool {
         let r = p - self.map.pos(n);
-        self.map.nodes[n].police
-            && r.length() < 30.0
-            && self.gaze.map_or(true, |g| r.normalize_or_zero().dot(g) > 0.5)
+        self.map.nodes[n].police && r.length() < 30.0
     }
 
     pub fn step(&mut self, dt: f32) {
         self.time += dt;
-        self.crashes.clear();
-        self.load.iter_mut().for_each(|l| *l = 0.0);
-        for a in &self.agents {
-            self.load[self.map.edge(a.from, a.to)] += 1.0;
-        }
+        // Xếp theo x để mỗi xe chỉ phải xét những xe nằm trong một dải hẹp quanh nó.
+        self.agents.sort_by(|a, b| a.bike.pos.x.total_cmp(&b.bike.pos.x));
         for k in 0..self.agents.len() {
             self.advance_route(k);
         }
-        // shortcut: xét mọi cặp xe O(n²), chuyển sang lưới không gian khi vượt ~600 xe.
         let plan: Vec<(f32, f32)> = (0..self.agents.len()).map(|k| self.decide(k)).collect();
         for (a, (dir, v)) in self.agents.iter_mut().zip(plan) {
-            a.age += dt;
-            a.held = (a.held - dt).max(0.0);
             let b = &mut a.bike;
             let diff = wrap(dir - b.heading);
             let lim = 0.6 + b.speed * 0.6;
@@ -466,12 +482,9 @@ impl Sim {
         if s < S - HW - 1.0 {
             return;
         }
-        let ran = !self.map.may_go(a.to, d, self.time);
-        let (at, next, dest) = (a.to, a.next, a.dest);
-        let after = self.choose_next(at, next, dest);
+        let (at, next) = (a.to, a.next);
+        let after = self.choose_next(at, next);
         let a = &mut self.agents[k];
-        a.ran_red = ran;
-        if dest == Some(at) { a.arrived = true }
         (a.from, a.to, a.next, a.curb) = (at, next, after, false);
     }
 
@@ -479,9 +492,6 @@ impl Sim {
     fn decide(&self, k: usize) -> (f32, f32) {
         let a = &self.agents[k];
         let me = &a.bike;
-        if a.held > 0.0 {
-            return (me.heading, 0.0);
-        }
         let map = &self.map;
         let base = map.pos(a.from);
         let d = (map.pos(a.to) - base) / S;
@@ -505,7 +515,9 @@ impl Sim {
         let want = want.y.atan2(want.x);
 
         // Tính sẵn (vị trí, hướng, vận tốc) vì mỗi xe lân cận bị xét hàng chục lần.
-        let near: Vec<(Vec2, Vec2, Vec2)> = self.agents.iter().enumerate()
+        let from = self.agents.partition_point(|o| o.bike.pos.x < me.pos.x - 13.5);
+        let near: Vec<(Vec2, Vec2, Vec2)> = self.agents.iter().enumerate().skip(from)
+            .take_while(|(_, o)| o.bike.pos.x < me.pos.x + 13.5)
             .filter(|&(i, _)| i != k)
             .map(|(_, o)| &o.bike)
             .chain(&self.bodies)
@@ -538,7 +550,7 @@ impl Sim {
                     let rel = ahead - base;
                     let along = rel.dot(d);
                     if rel.dot(right(d)) < 0.3 && along > HW && along < S - HW {
-                        cost += if map.edges[map.edge(a.from, a.to)].median { 20.0 } else { 2.2 - a.nerve };
+                        cost += 2.2 - a.nerve;
                     }
                     let mut ttc = horizon;
                     for o in &near {
@@ -558,9 +570,10 @@ impl Sim {
             for j in i + 1..n {
                 let (l, r) = self.agents.split_at_mut(j);
                 let (a, b) = (&mut l[i], &mut r[0]);
+                // Chạm nhau khi cách dưới 2 m; dư 2 m vì xe đã nhích đi từ lúc xếp.
+                if b.bike.pos.x - a.bike.pos.x > 4.0 { break }
                 let Some((pen, dir)) = a.bike.overlap(&b.bike) else { continue };
                 if (a.bike.vel() - b.bike.vel()).length() > 6.0 {
-                    self.crashes.push(a.bike.pos);
                     a.bike.speed = 0.0;
                     b.bike.speed = 0.0;
                 }
@@ -628,7 +641,7 @@ mod tests {
         for t in 0..(secs * 60.0) as usize {
             if t % every == 0 {
                 let from = [1, 3, 5, 7][sim.pick(4)];
-                sim.spawn(from, 4, 1.0, None);
+                sim.spawn(from, 4, 1.0);
             }
             sim.step(1.0 / 60.0);
             sim.agents.retain(|a| {
@@ -665,7 +678,7 @@ mod tests {
             sim.map.nodes[4].police = police;
             let mut n = 0;
             for t in 0..60 * 40 {
-                if t % 25 == 0 { sim.spawn(3, 4, 1.0, None); }
+                if t % 25 == 0 { sim.spawn(3, 4, 1.0); }
                 sim.step(1.0 / 60.0);
                 n = n.max(sim.agents.iter().filter(|a| a.curb && a.bike.pos.x > S - 28.0).count());
                 if police {
@@ -681,9 +694,13 @@ mod tests {
     #[test]
     fn routing_uses_only_open_roads() {
         let mut map = Map::grid(3, 2);
+        let (from, to) = (vec2(0.0, 25.0), vec2(75.0, 4.0));
+        assert_eq!(map.route(from, Vec2::ZERO, to), [0, 1]);
+        assert_eq!(length(&map.path(from, Vec2::ZERO, to)), 100.0);
         let e = map.edge(0, 1);
         map.edges[e].open = false;
-        assert_eq!(map.next_hop(0, 2, &[]), Some(3));
+        assert_eq!(map.route(from, Vec2::ZERO, to), [3, 4, 1]);
+        assert_eq!(map.route(vec2(60.0, 0.0), Vec2::X, to), []);
         assert_eq!(map.zone(vec2(25.0, 0.0)), Zone::Block);
         assert_eq!(map.zone(vec2(75.0, 2.0)), Zone::Road);
         assert_eq!(map.zone(vec2(75.0, 7.0)), Zone::Walk);
