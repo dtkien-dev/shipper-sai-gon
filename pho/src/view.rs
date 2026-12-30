@@ -1,4 +1,5 @@
-//! Vẽ pixel art isometric bằng code: mọi thứ lên một canvas nhỏ rồi phóng to không làm mờ.
+//! Vẽ pixel art isometric bằng code: cảnh phố lên một canvas nhỏ rồi phóng to không làm mờ,
+//! chữ và bảng nút vẽ sau, thẳng ở độ phân giải thật của màn hình cho nét.
 //! Xe được dựng từ khối 3D đơn giản nên xoay được mọi hướng, nghiêng và bẻ lái không cần sprite.
 use crate::sim::*;
 use macroquad::prelude::*;
@@ -70,14 +71,24 @@ impl Stage {
     pub fn mouse(&self) -> Vec2 {
         self.point(mouse_position().into())
     }
-    pub async fn end(&mut self) {
+    /// Phóng cảnh vừa vẽ lên cửa sổ; từ đây tới end() vẽ thẳng lên cửa sổ, tọa độ vẫn theo canvas.
+    pub fn ui(&self) {
         set_default_camera();
         clear_background(BLACK);
         let (s, o) = self.fit();
-        draw_texture_ex(&self.rt.texture, o.x, o.y, WHITE, DrawTextureParams {
-            dest_size: Some(vec2(self.w, self.h) * s),
+        let px = |v: f32| (v * screen_dpi_scale()).round() as i32;
+        set_camera(&Camera2D {
+            zoom: vec2(2.0 / self.w, 2.0 / self.h),
+            target: vec2(self.w, self.h) / 2.0,
+            viewport: Some((px(o.x), px(o.y), px(self.w * s), px(self.h * s))),
             ..Default::default()
         });
+        draw_texture_ex(&self.rt.texture, 0.0, 0.0, WHITE, DrawTextureParams {
+            dest_size: Some(vec2(self.w, self.h)),
+            ..Default::default()
+        });
+    }
+    pub async fn end(&mut self) {
         if let Some((t, path)) = &self.demo {
             if get_time() as f32 > *t {
                 // Chụp đúng thứ người chơi thấy trên cửa sổ.
@@ -89,15 +100,25 @@ impl Stage {
         next_frame().await;
     }
 
+    /// Cỡ chữ thật trên cửa sổ và hệ số đưa về tọa độ canvas, để chữ không bị phóng to thành mờ.
+    fn sharp(&self, size: u16) -> (u16, f32) {
+        let s = self.fit().0;
+        ((size as f32 * s).round().max(1.0) as u16, 1.0 / s)
+    }
     pub fn text(&self, s: &str, x: f32, y: f32, size: u16, c: Color) {
+        let (font_size, font_scale) = self.sharp(size);
+        // Đặt chữ đúng vào điểm ảnh thật, lệch nửa điểm là nhòe.
+        let px = screen_dpi_scale() / font_scale;
+        let snap = |v: f32| (v * px).round() / px;
         for (d, col) in [(1.0, fade(INK, c.a)), (0.0, c)] {
-            draw_text_ex(s, (x + d).round(), (y + d).round(), TextParams {
-                font: Some(&self.font), font_size: size, color: col, ..Default::default()
+            draw_text_ex(s, snap(x + d), snap(y + d), TextParams {
+                font: Some(&self.font), font_size, font_scale, color: col, ..Default::default()
             });
         }
     }
     pub fn width(&self, s: &str, size: u16) -> f32 {
-        measure_text(s, Some(&self.font), size, 1.0).width
+        let (size, scale) = self.sharp(size);
+        measure_text(s, Some(&self.font), size, scale).width
     }
     pub fn center(&self, s: &str, x: f32, y: f32, size: u16, c: Color) {
         self.text(s, x - self.width(s, size) / 2.0, y, size, c);

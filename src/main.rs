@@ -124,6 +124,7 @@ async fn main() {
         let path = g.path();
         world(&cam, &g.sim, &path, tint(g.focus()), objs);
         rain(&st, g.sim.time, g.rain);
+        st.ui();
         overlay(&st, &cam, &g, &path, touch);
         pick = None;
         if let Some(page) = &mut guide {
