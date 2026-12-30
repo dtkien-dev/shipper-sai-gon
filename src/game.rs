@@ -1,4 +1,5 @@
 //! Luật chơi của Shipper Sài Gòn, không phụ thuộc cửa sổ hay bàn phím.
+use crate::lang::{english, t, vnd, Text};
 use macroquad::prelude::*;
 use pho::sim::*;
 use pho::view::{AMBER, LIME2, RED2};
@@ -8,27 +9,69 @@ pub const DT: f32 = 1.0 / 60.0;
 pub const REACH: f32 = 3.5;
 pub const VMAX: f32 = 13.0;
 /// Độ bám ngang của lốp (1/giây): càng lớn càng ít trượt.
-const GRIP: f32 = 9.0;
-const TRAFFIC: usize = 170;
+const GRIP: f32 = 13.0;
 pub const FINE: i32 = 80;
 const SHIFT: f32 = 300.0;
+const START: Vec2 = vec2(2.5 * S, 2.0 * S + 3.0);
 /// Mỗi ca có một cơn mưa dài chừng này giây.
 const SHOWER: f32 = 110.0;
 
 /// Cấp độ của từng món trong UPGRADES, 0 là đồ zin.
 pub type Gear = [i32; 3];
-pub const UPGRADES: [(&str, &str); 3] =
-    [("Máy", "bốc và nhanh hơn"), ("Lốp", "bám đường, thắng gấp"), ("Thùng", "món đỡ đổ khi va")];
-
-const SHOPS: [(&str, &str); 6] = [
-    ("Cơm tấm Cô Ba", "Cơm sườn bì chả"),
-    ("Phở Hẻm 42", "Phở tái nạm"),
-    ("Bánh mì Chú Tư", "Bánh mì đặc biệt"),
-    ("Hủ tiếu Gõ", "Hủ tiếu khô"),
-    ("Trà sữa Mây", "Trà sữa full topping"),
-    ("Bún bò Dì Sáu", "Bún bò giò heo"),
+pub const UPGRADES: [(Text, Text); 3] = [
+    (("Máy", "Engine"), ("bốc và nhanh hơn", "quicker and faster")),
+    (("Lốp", "Tires"), ("bám đường, thắng gấp", "more grip, shorter braking")),
+    (("Thùng", "Box"), ("món đỡ đổ khi va", "food spills less")),
 ];
-const CUSTOMERS: [&str; 6] = ["Chị Hạnh, lầu 3", "Anh Tú văn phòng", "Bé Na ký túc xá", "Bác Năm đầu hẻm", "Cô Lan tiệm tóc", "Anh Khoa trực đêm"];
+
+pub struct Level {
+    pub name: Text,
+    pub note: Text,
+    /// Nhân với hạn giờ của mỗi đơn.
+    time: f32,
+    /// Nhân với tiền công.
+    pay: f32,
+    /// Số xe quanh người chơi: đầu ca, lúc đông nhất.
+    traffic: (usize, usize),
+    /// Số chốt CSGT: đầu ca, lúc nhiều nhất.
+    cops: (usize, usize),
+    /// Số đơn nhận cùng lúc nhiều nhất.
+    orders: usize,
+}
+pub const LEVELS: [Level; 3] = [
+    Level { name: ("DỄ", "EASY"), note: ("đường vắng, khách kiên nhẫn, công thấp", "quiet roads, patient customers, low pay"), time: 1.4, pay: 0.8, traffic: (50, 100), cops: (1, 3), orders: 2 },
+    Level { name: ("TRUNG BÌNH", "MEDIUM"), note: ("đông dần, tối đa ba đơn cùng lúc", "traffic builds up, three orders at once"), time: 1.0, pay: 1.0, traffic: (90, 170), cops: (3, 6), orders: 3 },
+    Level { name: ("KHÓ", "HARD"), note: ("kẹt xe, nhiều CSGT, hẹn gắt, công cao", "jams, many cops, tight limits, high pay"), time: 0.8, pay: 1.5, traffic: (130, 200), cops: (5, 8), orders: 3 },
+];
+
+const SHOPS: [(&str, Text); 12] = [
+    ("Cơm tấm Cô Ba", ("Cơm sườn bì chả", "Grilled pork rice")),
+    ("Phở Hẻm 42", ("Phở tái nạm", "Beef pho")),
+    ("Bánh mì Chú Tư", ("Bánh mì đặc biệt", "Special banh mi")),
+    ("Hủ tiếu Gõ", ("Hủ tiếu khô", "Dry rice noodles")),
+    ("Trà sữa Mây", ("Trà sữa trân châu", "Loaded milk tea")),
+    ("Bún bò Dì Sáu", ("Bún bò giò heo", "Spicy beef noodles")),
+    ("Bún đậu Ngõ Nhỏ", ("Bún đậu mắm tôm", "Tofu noodles")),
+    ("Bánh xèo Bà Tám", ("Bánh xèo tôm thịt", "Crispy pancake")),
+    ("Cháo lòng Út Mập", ("Cháo lòng đủ thứ", "Pork offal congee")),
+    ("Gỏi cuốn Cô Ty", ("Gỏi cuốn tôm thịt", "Fresh spring rolls")),
+    ("Cà phê Vợt", ("Bạc xỉu đá", "Iced milk coffee")),
+    ("Chè Kỳ Lạ", ("Chè thập cẩm", "Mixed sweet soup")),
+];
+const CUSTOMERS: [Text; 12] = [
+    ("Chị Hạnh, lầu 3", "Ms. Hạnh, 3rd fl."),
+    ("Anh Tú văn phòng", "Office guy Tú"),
+    ("Bé Na ký túc xá", "Na from the dorm"),
+    ("Bác Năm đầu hẻm", "Uncle Năm"),
+    ("Cô Lan tiệm tóc", "Hairdresser Lan"),
+    ("Anh Khoa trực đêm", "Night-shift Khoa"),
+    ("Chú Bảy sửa xe", "Mechanic Bảy"),
+    ("Cô giáo Mai", "Teacher Mai"),
+    ("Nhóm bạn đá banh", "Football crew"),
+    ("Dì Tư bán vé số", "Lottery lady Tư"),
+    ("Anh Long phòng gym", "Gym guy Long"),
+    ("Bà Sáu chung cư", "Granny Sáu"),
+];
 
 #[derive(Default)]
 pub struct Input {
@@ -41,8 +84,8 @@ pub struct Input {
 
 pub struct Order {
     pub shop: &'static str,
-    pub dish: &'static str,
-    pub customer: &'static str,
+    pub dish: Text,
+    pub customer: Text,
     pub from: Vec2,
     pub to: Vec2,
     pub pay: i32,
@@ -50,6 +93,17 @@ pub struct Order {
     pub left: f32,
     /// Độ nguyên vẹn của món, 0..1.
     pub food: f32,
+    /// Đã lấy món, đang trên đường giao.
+    pub carrying: bool,
+}
+
+impl Order {
+    pub fn target(&self) -> Vec2 {
+        if self.carrying { self.to } else { self.from }
+    }
+    pub fn name(&self) -> &'static str {
+        if self.carrying { t(self.customer) } else { self.shop }
+    }
 }
 
 pub struct Cop {
@@ -58,10 +112,11 @@ pub struct Cop {
 
 pub struct Game {
     pub sim: Sim,
+    /// Vị trí trong LEVELS.
+    pub level: usize,
     gear: [f32; 3],
     pub me: Bike,
-    pub order: Order,
-    pub carrying: bool,
+    pub orders: Vec<Order>,
     pub money: i32,
     pub left: f32,
     pub done: u32,
@@ -91,27 +146,28 @@ pub struct Game {
 }
 
 impl Game {
-    pub fn new(seed: u64, gear: Gear) -> Self {
+    pub fn new(seed: u64, gear: Gear, level: usize) -> Self {
         let mut map = Map::grid(6, 5);
         for (n, node) in map.nodes.iter_mut().enumerate() {
             node.control = Control::Timed(n as f32 * 7.0);
         }
         let mut sim = Sim::new(map, seed);
+        close_streets(&mut sim);
         let roads: Vec<usize> = sim.map.open_edges().collect();
         for _ in 0..10 {
             let e = roads[sim.pick(roads.len())];
             sim.map.edges[e].low = true;
         }
-        let me = Bike::new(vec2(2.5 * S, 2.0 * S + 3.0), Vec2::X);
+        let me = Bike::new(START, Vec2::X);
         let mut g = Game {
-            order: new_order(&sim, me.pos), sim, me, gear: gear.map(|l| l as f32),
-            carrying: false, money: 0, left: SHIFT, done: 0, failed: 0, fines: 0, bumps: 0,
+            orders: vec![new_order(&sim, me.pos, &[], 0, &LEVELS[level])], sim, level, me, gear: gear.map(|l| l as f32),
+            money: 0, left: SHIFT, done: 0, failed: 0, fines: 0, bumps: 0,
             cops: vec![], held: 0.0, honk: 0.0, toast: (String::new(), 0.0, AMBER),
             grace: 0.0, slip: 0.0, yaw: 0.0, jolt: 0.0, rain: 0.0, rain_at: 0.0, bump_cd: 0.0, cop_timer: 0.0, inside: None,
         };
         g.rain_at = g.sim.rand(30.0, 120.0);
         g.sim.bodies = vec![g.me];
-        for _ in 0..TRAFFIC * 3 { g.fill(8.0) }
+        for _ in 0..LEVELS[level].traffic.1 * 3 { g.fill(8.0) }
         g
     }
 
@@ -119,8 +175,14 @@ impl Game {
         self.left <= 0.0
     }
 
-    pub fn target(&self) -> Vec2 {
-        if self.carrying { self.order.to } else { self.order.from }
+    /// Đơn gấp nhất, là đơn được dẫn đường.
+    pub fn focus(&self) -> &Order {
+        self.orders.iter().min_by(|a, b| a.left.total_cmp(&b.left)).expect("luôn có ít nhất một đơn")
+    }
+
+    /// Đường nên đi tới chỗ lấy hoặc giao của đơn gấp nhất.
+    pub fn path(&self) -> Vec<Vec2> {
+        self.sim.map.path(self.me.pos, self.me.dir(), self.focus().target())
     }
 
     fn say(&mut self, s: impl Into<String>, c: Color) {
@@ -129,7 +191,9 @@ impl Game {
 
     /// Thả thêm một xe quanh người chơi, cách ít nhất `min` mét.
     fn fill(&mut self, min: f32) {
-        if self.sim.agents.len() >= TRAFFIC { return }
+        let (from, most) = LEVELS[self.level].traffic;
+        // Đầu ca đường thoáng, giao càng nhiều đơn càng đông.
+        if self.sim.agents.len() >= (from + self.done as usize * 16).min(most) { return }
         let es: Vec<usize> = self.sim.map.open_edges().collect();
         let e = es[self.sim.pick(es.len())];
         let (mut a, mut b) = self.sim.map.ends(e);
@@ -137,7 +201,7 @@ impl Game {
         let s = self.sim.rand(HW + 2.0, S - STOP - 2.0);
         let p = self.sim.map.pos(a).lerp(self.sim.map.pos(b), s / S);
         let d = p.distance(self.me.pos);
-        if d > min && d < 85.0 { self.sim.spawn(a, b, s, None); }
+        if d > min && d < 85.0 { self.sim.spawn(a, b, s); }
     }
 
     pub fn step(&mut self, i: &Input) {
@@ -168,9 +232,9 @@ impl Game {
 
     /// Mưa tạnh rồi nước còn rút chậm, nên đường ngập lâu hơn mưa.
     fn weather(&mut self) {
-        let t = SHIFT - self.left;
-        let raining = (self.rain_at..self.rain_at + SHOWER).contains(&t);
-        if raining && self.rain == 0.0 { self.say("Mưa rồi! Đường trơn, coi chừng đoạn ngập", AMBER) }
+        let now = SHIFT - self.left;
+        let raining = (self.rain_at..self.rain_at + SHOWER).contains(&now);
+        if raining && self.rain == 0.0 { self.say(t(("Mưa rồi! Đường trơn, coi chừng đoạn ngập", "Rain! Slippery roads, watch for floods")), AMBER) }
         self.rain = (self.rain + if raining { DT } else { -DT } / 8.0).clamp(0.0, 1.0);
         let rise = (self.rain - self.sim.flood).clamp(-DT / 60.0, DT / 25.0);
         self.sim.flood += rise;
@@ -206,11 +270,19 @@ impl Game {
             -b.speed.signum() * if b.speed.abs() > top { 8.0 } else { 2.5 }
         };
         let was = b.speed;
-        b.speed = (b.speed + acc * DT).max(-2.0);
-        if !i.gas && !i.brake && was * b.speed < 0.0 { b.speed = 0.0 }
+        b.speed = (b.speed + acc * DT).max(-3.0);
+        if !i.gas && !i.brake && was * b.speed <= 0.0 { b.speed = 0.0 }
         // Bán kính cua nở theo tốc độ: chạy nhanh thì khó bẻ gắt.
-        let grip = (b.speed / 3.0).clamp(-1.0, 1.0) * 2.9 / (1.0 + (b.speed.abs() / 11.0).powi(2));
-        let w = (i.right as i32 - i.left as i32) as f32 * grip;
+        let grip = 3.2 / (1.0 + (b.speed.abs() / 14.0).powi(2));
+        // Vịn ga mà xe chưa lăn thì chống chân xoay được, khỏi kẹt đầu vào tường.
+        let roll = (b.speed / 3.0).clamp(if i.gas { 0.4 } else { -1.0 }, 1.0);
+        // Buông tay lái thì xe tự trả thẳng theo con đường gần hướng nhất (đường nào cũng dọc trục).
+        let off = wrap(b.heading * 4.0) / 4.0;
+        let w = match i.right as i32 - i.left as i32 {
+            0 if off.abs() < 0.6 => -off * 4.0 * roll.max(0.0),
+            0 => 0.0,
+            side => side as f32 * grip * roll,
+        };
         self.yaw += (w - self.yaw) * (12.0 * DT);
         // Quay đầu xe trước, đà cũ còn giữ hướng cũ rồi lốp mới kéo dần về.
         let mut v = self.vel();
@@ -230,7 +302,7 @@ impl Game {
     }
 
     fn collide(&mut self) {
-        let (mut hit, mut what) = (0f32, "Va quẹt");
+        let (mut hit, mut what) = (0f32, ("Va quẹt", "Crash"));
         let vel = self.vel();
         for a in &mut self.sim.agents {
             if let Some((pen, dir)) = self.me.overlap(&a.bike) {
@@ -243,13 +315,16 @@ impl Game {
             }
         }
         if hit > 3.0 && self.bump_cd <= 0.0 { self.me.speed *= 0.3 } else if hit > 0.0 { self.me.speed *= 0.97 }
-        let edge = self.sim.map.edge_at(self.me.pos);
-        for (p, prop) in edge.map_or(vec![], |(e, _)| self.sim.map.props(e)) {
+        let map = &self.sim.map;
+        let mut props = map.edge_at(self.me.pos).map_or(vec![], |(e, _)| map.props(e));
+        props.extend(map.lamps(map.nearest_node(self.me.pos)).into_iter().map(|(p, _)| (p, Prop::Post)));
+        for (p, prop) in props {
             let (touch, name) = match prop {
-                Prop::Tree(_) => (self.me.overlap_disc(p, 0.25), "Tông gốc cây"),
-                Prop::Cart => (self.me.overlap_disc(p, 0.65), "Tông xe hàng rong"),
-                Prop::Parked(b, _) => (self.me.overlap(&b), "Tông xe đậu"),
-                Prop::Post | Prop::Person(_) => continue,
+                Prop::Tree(_) => (self.me.overlap_disc(p, 0.25), ("Tông gốc cây", "Hit a tree")),
+                Prop::Cart => (self.me.overlap_disc(p, 0.65), ("Tông xe hàng rong", "Hit a food cart")),
+                Prop::Parked(b, _) => (self.me.overlap(&b), ("Tông xe đậu", "Hit a parked bike")),
+                Prop::Post => (self.me.overlap_disc(p, 0.12), ("Tông cột đèn", "Hit a pole")),
+                Prop::Person(_) => (self.me.overlap_disc(p, 0.25), ("Tông người đi bộ", "Hit a pedestrian")),
             };
             let Some((pen, dir)) = touch else { continue };
             let q = self.me.pos + dir * pen;
@@ -265,11 +340,12 @@ impl Game {
             self.bump_cd = 1.0;
             self.bumps += 1;
             self.jolt = (hit / 12.0).min(1.0);
-            if self.carrying {
-                self.order.food = (self.order.food - hit * 0.02 * (1.0 - self.gear[2] * 0.2)).max(0.0);
-                self.say(format!("{what}! Món ăn bị đổ một ít"), RED2);
+            let spill = hit * 0.02 * (1.0 - self.gear[2] * 0.2);
+            for o in self.orders.iter_mut().filter(|o| o.carrying) { o.food = (o.food - spill).max(0.0) }
+            if self.orders.iter().any(|o| o.carrying) {
+                self.say(format!("{}! {}", t(what), t(("Món ăn bị đổ một ít", "Some food spilled"))), RED2);
             } else {
-                self.say(format!("{what}! Chạy cẩn thận"), RED2);
+                self.say(format!("{}! {}", t(what), t(("Chạy cẩn thận", "Ride carefully"))), RED2);
             }
         }
     }
@@ -281,7 +357,8 @@ impl Game {
         self.cop_timer = 45.0;
         self.sim.map.nodes.iter_mut().for_each(|n| n.police = false);
         self.cops.clear();
-        while self.cops.len() < 5 {
+        let (from, most) = LEVELS[self.level].cops;
+        while self.cops.len() < (from + self.done as usize / 2).min(most) {
             let node = self.sim.pick(self.sim.map.nodes.len());
             let pos = self.sim.map.pos(node) + (HW + 1.6);
             // Không cho CSGT hiện ra ngay trước mặt người chơi.
@@ -304,15 +381,15 @@ impl Game {
             // Hướng vào suy từ phía mà xe vừa đi tới.
             let r = map.pos(n) - p;
             let from = if r.x.abs() > r.y.abs() { vec2(r.x.signum(), 0.0) } else { vec2(0.0, r.y.signum()) };
-            if from.dot(d) > 0.3 && !map.may_go(n, from, self.sim.time) { return Some("vượt đèn đỏ") }
+            if from.dot(d) > 0.3 && !map.may_go(n, from, self.sim.time) { return Some(t(("vượt đèn đỏ", "running a red light"))) }
         }
         if self.me.speed < 2.0 { return None }
-        if map.zone(p) == Zone::Walk { return Some("chạy trên vỉa hè") }
+        if map.zone(p) == Zone::Walk { return Some(t(("chạy trên vỉa hè", "riding on the sidewalk"))) }
         let (e, axis) = map.edge_at(p)?;
         let (a, _) = map.ends(e);
         let along = d.dot(axis);
         let lat = (p - map.pos(a)).dot(right(axis)) * along.signum();
-        (along.abs() > 0.7 && lat < -0.8).then_some("đi ngược chiều")
+        (along.abs() > 0.7 && lat < -0.8).then_some(t(("đi ngược chiều", "riding the wrong way")))
     }
 
     fn police(&mut self) {
@@ -323,42 +400,59 @@ impl Game {
         self.fines += 1;
         self.held = 3.0;
         self.grace = 9.0;
-        self.say(format!("TOÉT! Phạt {FINE}.000đ: {why}"), RED2);
+        self.say(format!("{} {}: {why}", t(("TOÉT! Phạt", "TWEET! Fined")), vnd(FINE)), RED2);
     }
 
     fn deliver(&mut self) {
-        self.order.left -= DT;
-        if self.order.left <= 0.0 {
-            self.failed += 1;
-            self.say("Khách hủy đơn vì chờ quá lâu", RED2);
-            self.next_order();
-            return;
+        for mut o in std::mem::take(&mut self.orders) {
+            o.left -= DT;
+            let here = self.me.pos.distance(o.target()) <= REACH && self.me.speed.abs() <= 4.0;
+            if o.left <= 0.0 {
+                self.failed += 1;
+                self.say(format!("{} {}", t(o.customer), t(("hủy đơn vì chờ quá lâu", "cancelled, waited too long"))), RED2);
+            } else if !here {
+                self.orders.push(o);
+            } else if !o.carrying {
+                o.carrying = true;
+                self.say(t(("Đã nhận món, giao thôi!", "Got the food, go deliver!")), AMBER);
+                self.orders.push(o);
+            } else {
+                let tip = (o.left / o.limit * 30.0) as i32;
+                let got = ((o.pay + tip) as f32 * o.food) as i32;
+                self.money += got;
+                self.done += 1;
+                let (got, tip) = (vnd(got), vnd(tip));
+                self.say(if english() { format!("Delivered! +{got} (incl. {tip} tip)") } else { format!("Giao xong! +{got} (gồm {tip} tiền tip)") }, LIME2);
+            }
         }
-        if self.me.pos.distance(self.target()) > REACH || self.me.speed.abs() > 4.0 { return }
-        if !self.carrying {
-            self.carrying = true;
-            self.say("Đã nhận món, giao thôi!", AMBER);
-            return;
+        // Quen việc rồi thì nhận tới hai, ba đơn cùng lúc.
+        let level = &LEVELS[self.level];
+        while self.orders.len() < (1 + (self.done >= 2) as usize + (self.done >= 5) as usize).min(level.orders) {
+            self.orders.push(new_order(&self.sim, self.me.pos, &self.orders, self.done, level));
         }
-        let tip = (self.order.left / self.order.limit * 30.0) as i32;
-        let got = ((self.order.pay + tip) as f32 * self.order.food) as i32;
-        self.money += got;
-        self.done += 1;
-        self.say(format!("Giao xong! +{got}.000đ (gồm {tip}.000đ tiền tip)"), LIME2);
-        self.next_order();
     }
 
-    fn next_order(&mut self) {
-        self.carrying = false;
-        self.order = new_order(&self.sim, self.me.pos);
+    /// Lái theo hướng trên màn hình: bốn phím là hướng muốn chạy, buông hết thì thắng lại.
+    pub fn by_screen(&self, i: &Input) -> Input {
+        let (x, y) = (i.right as i32 - i.left as i32, i.brake as i32 - i.gas as i32);
+        let b = &self.me;
+        if (x, y) == (0, 0) { return Input { brake: b.speed > 0.3, horn: i.horn, ..Default::default() } }
+        // Đường chạy chéo trên màn hình nên một phím hợp với hai hướng: lấy hướng gần đầu xe hơn.
+        let d = [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y].into_iter()
+            .filter(|d| (d.x - d.y) as i32 * x >= 0 && (d.x + d.y) as i32 * y >= 0)
+            .max_by(|p, q| p.dot(b.dir()).total_cmp(&q.dot(b.dir())))
+            .unwrap();
+        let turn = wrap(d.y.atan2(d.x) - b.heading);
+        // Vào cua thì tự giảm ga cho khỏi văng lên lề.
+        let fast = turn.abs() > 0.5 && b.speed > 6.0;
+        Input { gas: !fast, brake: fast, left: turn < -0.08, right: turn > 0.08, horn: i.horn }
     }
 
     /// Bot chạy đúng luật, dùng để test và chụp ảnh.
     pub fn bot(&self) -> Input {
         let map = &self.sim.map;
-        let (p, t, d) = (self.me.pos, self.target(), self.me.dir());
-        let n = map.nearest_node(p);
-        // Đi theo đường: nút kế tiếp trên đường ngắn nhất, rồi mới tới điểm đích.
+        let (p, t, d) = (self.me.pos, self.focus().target(), self.me.dir());
+        let route = map.route(p, d, t);
         let (te, _) = map.edge_at(t).unwrap();
         let (ta, tb) = map.ends(te);
         let here = map.edge_at(p).map(|x| x.0);
@@ -373,29 +467,18 @@ impl Game {
             let s = (p - map.pos(a)).dot((map.pos(b) - map.pos(a)) / S);
             if p.distance(t) < 8.0 { t } else { lane(a, b, s + 5.0) }
         } else {
-            // Trên lưới, quãng đường từ một nút tới đích đúng bằng khoảng cách L1.
-            // Cộng thêm cho phía sau lưng để bot không đổi ý quay đầu liên tục.
-            let l1 = |a: Vec2, b: Vec2| (a - b).abs().element_sum();
-            let cost = |m: usize| {
-                let r = map.pos(m) - p;
-                l1(map.pos(m), t) + l1(map.pos(m), p) - 12.0 * r.normalize_or_zero().dot(d)
-            };
+            let b = route[0];
             match here {
                 Some(e) => {
-                    let (a, b) = map.ends(e);
-                    let (a, b) = if cost(a) < cost(b) { (b, a) } else { (a, b) };
+                    let (u, v) = map.ends(e);
+                    let a = if b == u { v } else { u };
                     let ax = (map.pos(b) - map.pos(a)) / S;
                     let s = (p - map.pos(a)).dot(ax);
                     let line = S - STOP - s;
                     hold = line > -0.5 && line < 5.0 && !map.may_go(b, ax, self.sim.time);
                     lane(a, b, s + 5.0)
                 }
-                None => {
-                    let goal = if n == ta { tb } else if n == tb { ta } else {
-                        map.neighbors(n).into_iter().min_by(|&a, &b| cost(a).total_cmp(&cost(b))).unwrap()
-                    };
-                    lane(n, goal, HW + 4.0)
-                }
+                None => lane(b, route.get(1).copied().unwrap_or(if b == ta { tb } else { ta }), HW + 4.0),
             }
         };
         let turn = wrap((aim - p).y.atan2((aim - p).x) - self.me.heading);
@@ -415,7 +498,12 @@ impl Game {
     }
 }
 
-/// Điểm sát lề phải của một đoạn đường bất kỳ, cách `from` từ lo tới hi mét.
+/// Quãng đường phải chạy từ a tới b.
+fn road(sim: &Sim, a: Vec2, b: Vec2) -> f32 {
+    length(&sim.map.path(a, Vec2::ZERO, b))
+}
+
+/// Điểm sát lề của một đoạn đường bất kỳ, phải chạy từ lo tới hi mét mới tới.
 fn curbside(sim: &Sim, from: Vec2, lo: f32, hi: f32) -> Vec2 {
     let es: Vec<usize> = sim.map.open_edges().collect();
     loop {
@@ -423,20 +511,45 @@ fn curbside(sim: &Sim, from: Vec2, lo: f32, hi: f32) -> Vec2 {
         let ax = (sim.map.pos(b) - sim.map.pos(a)) / S;
         let side = if sim.pick(2) == 0 { 1.0 } else { -1.0 };
         let p = sim.map.pos(a) + ax * sim.rand(16.0, 34.0) + right(ax) * side * (HW - 1.0);
-        if (lo..hi).contains(&p.distance(from)) { return p }
+        if (lo..hi).contains(&road(sim, from, p)) { return p }
     }
 }
 
-fn new_order(sim: &Sim, me: Vec2) -> Order {
-    let (shop, dish) = SHOPS[sim.pick(SHOPS.len())];
-    let from = curbside(sim, me, 25.0, 110.0);
-    let to = curbside(sim, from, 60.0, 190.0);
-    // Quãng đường theo ô bàn cờ, không phải đường chim bay.
-    let km = |a: Vec2, b: Vec2| (a - b).abs().element_sum();
-    let limit = 30.0 + (km(me, from) + km(from, to)) / 4.5;
-    Order {
-        shop, dish, customer: CUSTOMERS[sim.pick(CUSTOMERS.len())],
-        from, to, pay: 20 + (km(from, to) / 5.0) as i32, limit, left: limit, food: 1.0,
+/// `held` là các đơn đang nhận, `done` là số đơn đã giao: càng nhiều thì hẹn giờ càng gắt.
+fn new_order(sim: &Sim, me: Vec2, held: &[Order], done: u32, level: &Level) -> Order {
+    // Không trùng quán hay trùng khách với đơn đang nhận.
+    let (shop, dish) = loop {
+        let s = SHOPS[sim.pick(SHOPS.len())];
+        if held.iter().all(|o| o.shop != s.0) { break s }
+    };
+    let customer = loop {
+        let c = CUSTOMERS[sim.pick(CUSTOMERS.len())];
+        if held.iter().all(|o| o.customer != c) { break c }
+    };
+    let from = curbside(sim, me, 30.0, 140.0);
+    let to = curbside(sim, from, 75.0, 230.0);
+    let trip = road(sim, from, to);
+    let pace = (4.5 + done as f32 * 0.15).min(6.0);
+    let limit = (30.0 + (road(sim, me, from) + trip) / pace + held.len() as f32 * 60.0) * level.time;
+    Order { shop, dish, customer, from, to, pay: ((20.0 + trip / 5.0) * level.pay) as i32, limit, left: limit, food: 1.0, carrying: false }
+}
+
+/// Bớt vài đoạn đường để mỗi ca một bản đồ khác, vẫn không có đường cụt và đi đâu cũng tới.
+fn close_streets(sim: &mut Sim) {
+    let home = sim.map.edge_at(START).unwrap().0;
+    let mut closed = 0;
+    for _ in 0..60 {
+        let roads: Vec<usize> = sim.map.open_edges().collect();
+        let e = roads[sim.pick(roads.len())];
+        let (a, b) = sim.map.ends(e);
+        if e == home || sim.map.neighbors(a).len() < 3 || sim.map.neighbors(b).len() < 3 { continue }
+        sim.map.edges[e].open = false;
+        if sim.map.dists(&[(a, 0.0)]).contains(&f32::MAX) {
+            sim.map.edges[e].open = true;
+            continue;
+        }
+        closed += 1;
+        if closed == 5 { return }
     }
 }
 
@@ -447,8 +560,8 @@ mod tests {
     #[test]
     fn a_law_abiding_rider_can_finish_orders_in_a_full_shift() {
         // Từng ca dao động mạnh theo seed nên xét tổng nhiều ca.
-        let shifts: Vec<_> = (1..=4).map(|seed| std::thread::spawn(move || {
-            let mut g = Game::new(seed, [0; 3]);
+        let shifts: Vec<_> = (1..=8).map(|seed| std::thread::spawn(move || {
+            let mut g = Game::new(seed, [0; 3], 1);
             while !g.over() {
                 let i = g.bot();
                 g.step(&i);
@@ -457,14 +570,14 @@ mod tests {
             (g.done, g.money)
         })).collect();
         let (done, money) = shifts.into_iter().map(|h| h.join().unwrap()).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
-        assert!(done >= 12, "4 ca chỉ giao được {done} đơn");
+        assert!(done >= 24, "8 ca chỉ giao được {done} đơn");
         assert!(money > 0);
     }
 
     #[test]
     fn offences_cost_money_only_when_an_officer_is_near() {
         for (near, fine) in [(true, FINE), (false, 0)] {
-            let mut g = Game::new(5, [0; 3]);
+            let mut g = Game::new(5, [0; 3], 1);
             g.sim.agents.clear();
             let n = 8;
             let away = if near { 12.0 } else { 25.0 };
@@ -480,7 +593,7 @@ mod tests {
 
     #[test]
     fn wrong_way_and_red_light_are_detected() {
-        let mut g = Game::new(5, [0; 3]);
+        let mut g = Game::new(5, [0; 3], 1);
         let c = g.sim.map.pos(8);
         g.me = Bike::new(c + vec2(-20.0, 3.0), Vec2::X);
         g.me.speed = 5.0;
@@ -497,11 +610,13 @@ mod tests {
 
     #[test]
     fn solid_things_on_the_sidewalk_stop_the_bike_and_spoil_food() {
-        let solid: [fn(&Prop) -> bool; 3] =
-            [|p| matches!(p, Prop::Tree(_)), |p| matches!(p, Prop::Cart), |p| matches!(p, Prop::Parked(..))];
+        let solid: [fn(&Prop) -> bool; 5] = [
+            |p| matches!(p, Prop::Tree(_)), |p| matches!(p, Prop::Cart), |p| matches!(p, Prop::Parked(..)),
+            |p| matches!(p, Prop::Post), |p| matches!(p, Prop::Person(_)),
+        ];
         for is in solid {
-            let mut g = Game::new(5, [0; 3]);
-            g.carrying = true;
+            let mut g = Game::new(5, [0; 3], 1);
+            g.orders[0].carrying = true;
             let map = &g.sim.map;
             let (e, p) = map.open_edges()
                 .flat_map(|e| map.props(e).into_iter().map(move |x| (e, x)))
@@ -520,7 +635,7 @@ mod tests {
                 assert!((g.me.pos - p).dot(out) < 0.0, "đi xuyên qua vật");
             }
             assert_eq!(g.bumps, 1);
-            assert!(g.order.food < 0.95);
+            assert!(g.orders[0].food < 0.95);
         }
     }
 
@@ -528,8 +643,8 @@ mod tests {
     fn being_hit_while_stopped_or_from_behind_is_not_the_riders_fault() {
         // (tốc độ mình, tốc độ xe kia, xe kia ở phía trước?, có tính va quẹt không)
         for (mine, other, ahead, bump) in [(0.0, 8.0, false, 0), (4.0, 9.0, false, 0), (8.0, 0.0, true, 1)] {
-            let mut g = Game::new(5, [0; 3]);
-            g.carrying = true;
+            let mut g = Game::new(5, [0; 3], 1);
+            g.orders[0].carrying = true;
             g.sim.agents.truncate(1);
             g.me = Bike::new(g.sim.map.pos(8) + vec2(20.0, 3.0), Vec2::X);
             g.me.speed = mine;
@@ -538,14 +653,14 @@ mod tests {
             npc.speed = other;
             g.collide();
             assert_eq!(g.bumps, bump, "mình {mine}, xe kia {other}");
-            assert_eq!(g.order.food < 1.0, bump > 0);
+            assert_eq!(g.orders[0].food < 1.0, bump > 0);
         }
     }
 
     #[test]
     fn upgrades_make_the_bike_faster_and_the_box_safer() {
         let ride = |gear: Gear| {
-            let mut g = Game::new(5, gear);
+            let mut g = Game::new(5, gear, 1);
             g.sim.agents.clear();
             let mut far = 0.0;
             for _ in 0..240 {
@@ -563,21 +678,21 @@ mod tests {
         assert!(ride([3, 0, 0]).0 > zin.0 * 1.1);
         assert!(ride([0, 3, 0]).1 < zin.1 * 0.85);
         let food = |gear: Gear| {
-            let mut g = Game::new(5, gear);
-            g.carrying = true;
+            let mut g = Game::new(5, gear, 1);
+            g.orders[0].carrying = true;
             g.sim.agents.truncate(1);
             let npc = g.sim.agents[0].bike;
             g.me = Bike::new(npc.pos - npc.dir() * 1.2, npc.dir());
             g.me.speed = 25.0;
             g.collide();
-            g.order.food
+            g.orders[0].food
         };
         assert!(food([0; 3]) < food([0, 0, 3]) && food([0, 0, 3]) < 1.0);
     }
 
     #[test]
     fn rain_makes_roads_slippery_and_floods_only_the_low_ones() {
-        let mut g = Game::new(5, [0; 3]);
+        let mut g = Game::new(5, [0; 3], 1);
         g.sim.agents.clear();
         let mid = |g: &Game, low: bool| {
             let map = &g.sim.map;
@@ -612,5 +727,103 @@ mod tests {
         assert!(ride(&mut g, true).0 < dry.0 * 0.6, "ngập phải chậm lại");
         run(&mut g, SHOWER + 30.0);
         assert_eq!((g.rain, g.sim.flood), (0.0, 0.0));
+    }
+
+    #[test]
+    fn letting_go_straightens_the_bike_and_a_wall_never_traps_it() {
+        let gas = Input { gas: true, ..Default::default() };
+        let mut g = Game::new(5, [0; 3], 1);
+        g.sim.agents.clear();
+        g.me = Bike::new(START, Vec2::from_angle(0.4));
+        g.me.speed = 6.0;
+        for _ in 0..60 { g.drive(&gas) }
+        assert!(g.me.heading.abs() < 0.03, "còn lệch {}", g.me.heading);
+        assert_eq!(g.sim.map.zone(g.me.pos), Zone::Road);
+        // Đâm thẳng góc vào tường nhà, vẫn vịn ga và bẻ lái để thoát ra.
+        g.me = Bike::new(START + vec2(0.0, HW + SW - 3.2), Vec2::Y);
+        for _ in 0..60 { g.drive(&gas) }
+        let stuck = g.me.pos;
+        for _ in 0..120 { g.drive(&Input { gas: true, left: true, ..Default::default() }) }
+        assert!(g.me.pos.distance(stuck) > 2.0);
+    }
+
+    #[test]
+    fn every_shift_has_its_own_connected_map() {
+        let maps: Vec<Vec<usize>> = (1..=30).map(|seed| {
+            let g = Game::new(seed, [0; 3], 1);
+            let map = &g.sim.map;
+            assert!(!map.dists(&[(0, 0.0)]).contains(&f32::MAX));
+            assert!((0..map.nodes.len()).all(|n| map.neighbors(n).len() >= 2), "có đường cụt");
+            map.open_edges().collect()
+        }).collect();
+        assert!(maps.windows(2).all(|w| w[0] != w[1]));
+    }
+
+    #[test]
+    fn several_orders_are_carried_at_once_and_settled_separately() {
+        let mut g = Game::new(5, [0; 3], 1);
+        g.sim.agents.clear();
+        g.done = 5;
+        g.deliver();
+        assert_eq!(g.orders.len(), 3);
+        let far = g.me.pos + 60.0;
+        for o in &mut g.orders { (o.from, o.to) = (g.me.pos, far) }
+        g.deliver();
+        assert!(g.orders.iter().all(|o| o.carrying));
+        // Một đơn tới nơi, một đơn quá giờ, một đơn vẫn đang chở.
+        g.orders[0].to = g.me.pos;
+        g.orders[1].left = 0.0;
+        let kept = g.orders[2].customer;
+        g.deliver();
+        assert_eq!((g.done, g.failed, g.orders.len()), (6, 1, 3));
+        assert!(g.money > 0);
+        assert_eq!(g.orders.iter().filter(|o| o.carrying).map(|o| o.customer).collect::<Vec<_>>(), [kept]);
+    }
+
+    #[test]
+    fn harder_levels_are_busier_stricter_and_pay_more() {
+        let start: Vec<_> = (0..3).map(|level| {
+            let mut g = Game::new(5, [0; 3], level);
+            g.patrol();
+            (g.sim.agents.len(), g.cops.len(), g.orders[0].pay, -g.orders[0].limit as i32)
+        }).collect();
+        for w in start.windows(2) {
+            let ((cars, cops, pay, hurry), next) = (w[0], w[1]);
+            assert!(cars < next.0 && cops < next.1 && pay < next.2 && hurry < next.3, "{start:?}");
+        }
+    }
+
+    #[test]
+    fn screen_steering_goes_where_the_keys_point_and_stops_on_release() {
+        let key = |k: &str| Input {
+            gas: k.contains('W'), brake: k.contains('S'), left: k.contains('A'), right: k.contains('D'), horn: false,
+        };
+        // Từ mọi hướng, hai phím chỉ đúng một con đường; một phím thì rẽ sang đường gần hơn.
+        for (from, keys, to) in [
+            (Vec2::X, "SD", Vec2::X), (Vec2::X, "SA", Vec2::Y), (Vec2::X, "WD", -Vec2::Y), (Vec2::X, "WA", -Vec2::X),
+            (Vec2::X, "D", Vec2::X), (Vec2::X, "W", -Vec2::Y), (Vec2::X, "A", Vec2::Y), (-Vec2::Y, "S", Vec2::X),
+        ] {
+            let mut g = Game::new(5, [0; 3], 1);
+            g.sim.agents.clear();
+            g.me = Bike::new(g.sim.map.pos(8), from);
+            g.me.speed = 5.0;
+            for _ in 0..90 {
+                let i = g.by_screen(&key(keys));
+                g.drive(&i);
+            }
+            assert!(g.me.dir().dot(to) > 0.99 && g.me.speed > 2.0, "{from} bấm {keys} ra {}", g.me.dir());
+            for _ in 0..120 {
+                let i = g.by_screen(&key(""));
+                g.drive(&i);
+            }
+            assert_eq!(g.me.speed, 0.0);
+        }
+    }
+
+    #[test]
+    fn order_texts_fit_the_panel_in_both_languages() {
+        let len = |s: &str| s.chars().count();
+        for (shop, (vi, en)) in SHOPS { assert!(len(shop) <= 18 && len(vi) <= 18 && len(en) <= 18, "{shop}, {vi}, {en}") }
+        for (vi, en) in CUSTOMERS { assert!(len(vi) <= 18 && len(en) <= 18, "{vi}, {en}") }
     }
 }

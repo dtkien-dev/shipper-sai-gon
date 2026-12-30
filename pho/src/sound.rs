@@ -17,6 +17,8 @@ pub struct Sounds {
     rev: f32,
     pub horn: Sound,
     pub whistle: Sound,
+    pub crash: Sound,
+    rain: (Sound, f32),
 }
 
 /// Gọi trước khi mở cửa sổ. quad-snd panic trong luồng riêng (không tên) khi không mở được
@@ -39,7 +41,12 @@ impl Sounds {
             play_sound(&s, PlaySoundParams { looped: true, volume: 0.0 });
             engine.push((s, 0.0));
         }
-        Sounds { engine, rev: 0.0, horn: load(horn()).await, whistle: load(whistle()).await }
+        let rain = load(rain_loop()).await;
+        play_sound(&rain, PlaySoundParams { looped: true, volume: 0.0 });
+        Sounds {
+            engine, rev: 0.0, rain: (rain, 0.0),
+            horn: load(horn()).await, whistle: load(whistle()).await, crash: load(crash()).await,
+        }
     }
 
     /// Vòng tua muốn có, 0 là garanti, 1 là hết ga. None là tắt máy. `loud` là âm lượng 0..1.
@@ -50,12 +57,20 @@ impl Sounds {
         for (i, (s, now)) in self.engine.iter_mut().enumerate() {
             let near = (1.0 - (at - i as f32).abs()).max(0.0).sqrt();
             let vol = if rev.is_some() { near * loud * (0.22 + 0.2 * self.rev) } else { 0.0 };
-            // Chỉ gửi lệnh khi nghe ra khác biệt.
-            if (vol - *now).abs() > 0.01 || vol == 0.0 && *now > 0.0 {
-                set_sound_volume(s, vol);
-                *now = vol;
-            }
+            set_loop(s, now, vol);
         }
+    }
+
+    pub fn rain(&mut self, volume: f32) {
+        if !MUTE.load(Relaxed) { set_loop(&self.rain.0, &mut self.rain.1, volume) }
+    }
+}
+
+/// Chỉ gửi lệnh khi nghe ra khác biệt.
+fn set_loop(s: &Sound, now: &mut f32, vol: f32) {
+    if (vol - *now).abs() > 0.01 || vol == 0.0 && *now > 0.0 {
+        set_sound_volume(s, vol);
+        *now = vol;
     }
 }
 
@@ -106,6 +121,24 @@ fn whistle() -> Vec<f32> {
     })
 }
 
+/// Tiếng mưa rào: nhiễu đã lọc bớt tiếng chói. Lọc hai vòng rồi lấy vòng sau để chỗ nối liền mạch.
+fn rain_loop() -> Vec<f32> {
+    let n = LOOP * 4;
+    let mut low = 0.0;
+    let mut v: Vec<f32> = (0..n * 2).map(|i| {
+        low += (noise(i % n) - low) * 0.35;
+        0.8 * low
+    }).collect();
+    v.split_off(n)
+}
+
+/// "Rầm": tiếng thịch trầm xuống kèm tiếng nhựa vỡ.
+fn crash() -> Vec<f32> {
+    bursts(&[(0.0, 0.4)], |t, n| {
+        0.6 * (TAU * (110.0 * t - 90.0 * t * t)).sin() * (-9.0 * t).exp() + 0.4 * noise(n) * (-16.0 * t).exp()
+    })
+}
+
 /// WAV PCM 16 bit một kênh.
 fn wav(v: &[f32]) -> Vec<u8> {
     let size = v.len() as u32 * 2;
@@ -132,7 +165,8 @@ mod tests {
             assert_eq!(v.len() % 4096, 0);
             assert!((v[0] - v[LOOP - 1]).abs() < 0.05, "bản {i} hở ở chỗ nối");
         }
-        for v in [engine_loop(0), engine_loop(REVS - 1), horn(), whistle()] {
+        assert_eq!(rain_loop().len() % 4096, 0);
+        for v in [engine_loop(0), engine_loop(REVS - 1), horn(), whistle(), rain_loop(), crash()] {
             let peak = v.iter().fold(0f32, |m, s| m.max(s.abs()));
             assert!((0.3..=1.0).contains(&peak), "đỉnh {peak}");
         }

@@ -7,6 +7,7 @@ pub const INK: Color = Color::new(0.09, 0.08, 0.13, 1.0);
 pub const AMBER: Color = Color::new(1.0, 0.8, 0.25, 1.0);
 pub const RED2: Color = Color::new(0.92, 0.27, 0.24, 1.0);
 pub const LIME2: Color = Color::new(0.4, 0.86, 0.42, 1.0);
+pub const BLUE2: Color = Color::new(0.29, 0.64, 0.85, 1.0);
 pub const CREAM: Color = Color::new(1.0, 0.96, 0.85, 1.0);
 pub const WATER: Color = Color::new(0.42, 0.5, 0.5, 1.0);
 
@@ -172,10 +173,6 @@ impl Cam {
         let f = |v: Vec2| vec2((v.x - v.y) * self.k, (v.x + v.y) * self.k * 0.5);
         (f(w) - f(self.at).round() - vec2(0.0, z * self.k * 1.1) + vec2(self.w, self.h) / 2.0).round()
     }
-    pub fn unproject(&self, s: Vec2) -> Vec2 {
-        let q = (s - vec2(self.w, self.h) / 2.0) / self.k;
-        self.at + vec2(q.x + 2.0 * q.y, 2.0 * q.y - q.x) / 2.0
-    }
     pub fn sees(&self, w: Vec2, margin: f32) -> bool {
         let s = self.p(w, 0.0);
         let m = margin * self.k;
@@ -237,17 +234,17 @@ impl Obj {
     }
 }
 
-/// Vẽ cả thế giới: mặt đất, cảnh, dòng xe, cùng các vật thể riêng của game.
-pub fn world(cam: &Cam, sim: &Sim, mut objs: Vec<Obj>) {
+/// Vẽ cả thế giới: mặt đất, đường dẫn, cảnh, dòng xe, cùng các vật thể riêng của game.
+pub fn world(cam: &Cam, sim: &Sim, path: &[Vec2], col: Color, mut objs: Vec<Obj>) {
     ground(cam, sim);
+    guide(cam, path, col);
     scenery(cam, &sim.map, &mut objs);
     for (n, node) in sim.map.nodes.iter().enumerate() {
         let c = sim.map.pos(n);
         if !matches!(node.control, Control::Timed(_)) || !cam.sees(c, 14.0) { continue }
-        for m in sim.map.neighbors(n) {
-            let d = (c - sim.map.pos(m)) / S;
+        for (p, d) in sim.map.lamps(n) {
             let col = if sim.map.may_go(n, d, sim.time) { LIME2 } else { RED2 };
-            objs.push(Obj::Lamp(c - d * (HW + 0.8) + right(d) * (HW + 0.8), col));
+            objs.push(Obj::Lamp(p, col));
         }
     }
     objs.extend(sim.agents.iter().filter(|a| cam.sees(a.bike.pos, 2.0)).map(|a| Obj::Bike(a.bike, Look::from_seed(a.look))));
@@ -344,11 +341,7 @@ fn ground(cam: &Cam, sim: &Sim) {
         for i in 0..8 {
             let s = STOP + 1.0 + i as f32 * 4.0;
             for l in [-2.5, 2.5] { cam.strip(o, d, (s, s + 2.0), (l - 0.07, l + 0.07), paint) }
-            if !map.edges[e].median { cam.strip(o, d, (s, s + 2.6), (-0.09, 0.09), rgb(0xe0a63a)) }
-        }
-        if map.edges[e].median {
-            cam.strip(o, d, (STOP, S - STOP), (-0.35, 0.35), rgb(0xb5aca0));
-            cam.strip(o, d, (STOP + 0.2, S - STOP - 0.2), (-0.2, 0.2), rgb(0x5f8f45));
+            cam.strip(o, d, (s, s + 2.6), (-0.09, 0.09), rgb(0xe0a63a));
         }
         for l in [-HW + 0.3, HW - 0.3] { cam.strip(o, d, (STOP, S - STOP), (l - 0.06, l + 0.06), paint) }
         if !map.edges[e].low || sim.flood <= 0.0 { continue }
@@ -387,6 +380,24 @@ fn ground(cam: &Cam, sim: &Sim) {
     }
 }
 
+/// Mũi tên sơn trên làn bên phải, dọc theo đường cần đi.
+fn guide(cam: &Cam, path: &[Vec2], col: Color) {
+    for (i, w) in path.windows(2).enumerate() {
+        let (len, d) = (w[0].distance(w[1]), (w[1] - w[0]).normalize_or_zero());
+        // Chừa lòng ngã tư ở mỗi đầu đoạn, trừ chỗ xe đang đứng và điểm đến.
+        let end = len - if i + 2 < path.len() { STOP + 1.0 } else { 3.0 };
+        let mut s = if i == 0 { 4.0 } else { STOP + 1.0 };
+        while s < end {
+            let o = w[0] + d * s + right(d) * 2.5;
+            if cam.sees(o, 2.0) {
+                let q = |f: f32, l: f32| cam.p(o + d * f + right(d) * l, 0.0);
+                cam.poly([q(1.4, 0.0), q(-0.8, 0.6), q(-0.3, 0.0), q(-0.8, -0.6)], fade(col, 0.85));
+            }
+            s += 4.0;
+        }
+    }
+}
+
 /// Màn mưa phủ lên cảnh, amount 0..1.
 pub fn rain(st: &Stage, t: f32, amount: f32) {
     if amount <= 0.0 { return }
@@ -420,6 +431,15 @@ fn scenery(cam: &Cam, map: &Map, out: &mut Vec<Obj>) {
                 Prop::Parked(b, h) => out.push(Obj::Bike(b, Look { rider: false, cargo: None, ..Look::from_seed(h) })),
                 Prop::Person(h) => out.push(Obj::Person(p, Look::from_seed(h).shirt)),
             }
+        }
+    }
+    // Chỗ không có đường là dải cây xanh.
+    for e in (0..map.edges.len()).filter(|&e| map.valid(e) && !map.edges[e].open) {
+        let (a, b) = map.ends(e);
+        let (o, d) = (map.pos(a), (map.pos(b) - map.pos(a)) / S);
+        for i in 0..12 {
+            let p = o + d * (12.0 + (i / 2) as f32 * 5.2) + right(d) * if i % 2 == 0 { -4.0 } else { 4.0 };
+            if cam.sees(p, 10.0) { out.push(Obj::Tree(p, hash(e as i32, i, 13))) }
         }
     }
     let inner = S - 2.0 * (HW + SW);

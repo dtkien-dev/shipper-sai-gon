@@ -1,7 +1,7 @@
 //! Màn hình ngoài lúc lái: tiêu đề, hết ca, cài đặt; và nút lái cho màn hình cảm ứng.
-use crate::game::{Game, Input, FINE, UPGRADES};
+use crate::game::{Game, Input, FINE, LEVELS, UPGRADES};
+use crate::lang::{english, t, vnd, Text};
 use crate::save::Save;
-use crate::vnd;
 use macroquad::prelude::*;
 use pho::sim::Bike;
 use pho::view::*;
@@ -12,6 +12,10 @@ pub enum Pick {
     Start,
     Settings,
     Buy(usize),
+    /// Vào ca với mức độ khó đang chọn.
+    Go,
+    Back,
+    Guide,
 }
 
 /// Biểu tượng tròn: shipper áo xanh chạy ngang mặt trời lặn.
@@ -47,21 +51,24 @@ fn logo(st: &Stage, x: f32, y: f32) {
 }
 
 fn shop(st: &Stage, save: &Save, y: f32) -> Option<Pick> {
-    st.center(&format!("TIỆM SỬA XE, tiền dành dụm {}", vnd(save.purse)), st.w / 2.0, y + 12.0, 16, AMBER);
+    st.center(&format!("{} {}", t(("TIỆM SỬA XE, tiền dành dụm", "GARAGE, savings")), vnd(save.purse)), st.w / 2.0, y + 12.0, 16, AMBER);
     let mut pick = None;
     for (k, (name, effect)) in UPGRADES.iter().enumerate() {
-        let price = save.price(k).map_or("đã hết cấp".into(), vnd);
-        let s = format!("[{}] {name} cấp {}: {price}, {effect}", k + 1, save.gear[k]);
+        let price = save.price(k).map_or(t(("đã hết cấp", "maxed out")).into(), vnd);
+        let s = format!("[{}] {} {} {}: {price}, {}", k + 1, t(*name), t(("cấp", "level")), save.gear[k], t(*effect));
         let on = save.price(k).is_some_and(|p| p <= save.purse);
         if st.button(&s, Rect::new(st.w / 2.0 - 190.0, y + 18.0 + k as f32 * 26.0, 380.0, 23.0), on) { pick = Some(Pick::Buy(k)) }
     }
     pick
 }
 
+const GUIDE_KEY: Text = ("HƯỚNG DẪN (H)", "GUIDE (H)");
+
 fn footer(st: &Stage, y: f32, go: &str) -> Option<Pick> {
-    let start = st.button(go, Rect::new(st.w / 2.0 - 190.0, y, 230.0, 28.0), true);
-    let settings = st.button("CÀI ĐẶT (ESC)", Rect::new(st.w / 2.0 + 48.0, y, 142.0, 28.0), true);
-    if start { Some(Pick::Start) } else { settings.then_some(Pick::Settings) }
+    let x = st.w / 2.0 - 190.0;
+    if st.button(go, Rect::new(x, y, 180.0, 28.0), true) { return Some(Pick::Start) }
+    if st.button(t(GUIDE_KEY), Rect::new(x + 188.0, y, 92.0, 28.0), true) { return Some(Pick::Guide) }
+    st.button(t(("CÀI ĐẶT (ESC)", "OPTIONS (ESC)")), Rect::new(x + 288.0, y, 92.0, 28.0), true).then_some(Pick::Settings)
 }
 
 fn backdrop(st: &Stage) {
@@ -72,71 +79,179 @@ fn backdrop(st: &Stage) {
 pub fn title(st: &Stage, save: &Save, touch: bool) -> Option<Pick> {
     backdrop(st);
     logo(st, st.w / 2.0, 58.0);
-    let keys = if touch { "Lái bằng các nút trên màn hình, xoay ngang máy." } else { "W/S ga, phanh    A/D bẻ lái    SPACE bấm còi" };
+    let keys = match (touch, save.screen) {
+        (true, _) => ("Lái bằng các nút trên màn hình, xoay ngang máy.", "Ride with the on-screen buttons, phone sideways."),
+        (_, true) => ("W/A/S/D hướng muốn chạy, buông là thắng    SPACE còi", "W/A/S/D where to go, release to brake    SPACE horn"),
+        _ => ("W/S ga, phanh    A/D bẻ lái    SPACE bấm còi", "W/S gas, brake    A/D steer    SPACE horn"),
+    };
     for (i, l) in [
-        keys,
-        "Nhận món, giao cho khách trước khi nguội.",
-        "Leo lề, vượt đỏ, ngược chiều: nhanh hơn thật,",
-        &format!("nhưng CSGT thấy là phạt {}.", vnd(FINE)),
-        "Tông xe làm hỏng món, khách trừ tiền.",
-        &format!("Kỷ lục một ca: {}", vnd(save.best)),
+        t(keys),
+        t(("Nhận món, giao cho khách trước khi nguội.", "Pick up food, deliver it before it gets cold.")),
+        t(("Leo lề, vượt đỏ, ngược chiều: nhanh hơn thật,", "Sidewalks, red lights, wrong way: faster indeed,")),
+        &format!("{} {}.", t(("nhưng CSGT thấy là phạt", "but if a cop sees you, the fine is")), vnd(FINE)),
+        t(("Tông xe làm hỏng món, khách trừ tiền.", "Crashes spoil the food and cut your pay.")),
+        &format!("{}: {}", t(("Kỷ lục một ca", "Best shift")), vnd(save.best.into_iter().max().unwrap_or(0))),
     ].into_iter().enumerate() {
         st.center(l, st.w / 2.0, 122.0 + i as f32 * 15.0, 16, CREAM);
     }
     let buy = shop(st, save, 204.0);
-    footer(st, 312.0, "BẮT ĐẦU CA 5 PHÚT (ENTER)").or(buy)
+    footer(st, 312.0, t(("BẮT ĐẦU CA 5 PHÚT (ENTER)", "START 5-MIN SHIFT (ENTER)"))).or(buy)
+}
+
+/// Chọn mức độ khó trước khi vào ca. Phím Enter do vòng lặp chính nhận.
+pub fn levels(st: &Stage, save: &mut Save) -> Option<Pick> {
+    backdrop(st);
+    st.center(t(("CHỌN ĐỘ KHÓ", "DIFFICULTY")), st.w / 2.0, 56.0, 48, AMBER);
+    let mut pick = None;
+    if is_key_pressed(KeyCode::Up) || is_key_pressed(KeyCode::W) { save.level = (save.level + 2) % 3 }
+    if is_key_pressed(KeyCode::Down) || is_key_pressed(KeyCode::S) { save.level = (save.level + 1) % 3 }
+    for (k, (l, key)) in LEVELS.iter().zip([KeyCode::Key1, KeyCode::Key2, KeyCode::Key3]).enumerate() {
+        let y = 80.0 + k as f32 * 60.0;
+        if save.level == k { draw_rectangle(st.w / 2.0 - 204.0, y - 5.0, 408.0, 56.0, fade(AMBER, 0.2)) }
+        if st.button(&format!("[{}] {}", k + 1, t(l.name)), Rect::new(st.w / 2.0 - 198.0, y, 396.0, 28.0), true) || is_key_pressed(key) {
+            save.level = k;
+            pick = Some(Pick::Go);
+        }
+        st.center(&format!("{}. {} {}", t(l.note), t(("Kỷ lục", "Best")), vnd(save.best[k])), st.w / 2.0, y + 43.0, 16, CREAM);
+    }
+    st.center(t(("Thấy ngược tay? Bật lái theo màn hình trong CÀI ĐẶT", "Steering feels reversed? Turn on screen steering in OPTIONS")), st.w / 2.0, 276.0, 16, fade(CREAM, 0.7));
+    if st.button(t(("VÀO CA (ENTER)", "GO (ENTER)")), Rect::new(st.w / 2.0 - 190.0, 296.0, 230.0, 28.0), true) { pick = Some(Pick::Go) }
+    if st.button(t(("QUAY LẠI (ESC)", "BACK (ESC)")), Rect::new(st.w / 2.0 + 48.0, 296.0, 142.0, 28.0), true) { pick = Some(Pick::Back) }
+    pick
 }
 
 pub fn over(st: &Stage, save: &Save, g: &Game, record: bool) -> Option<Pick> {
     backdrop(st);
-    st.center("HẾT CA", st.w / 2.0, 56.0, 48, AMBER);
-    let (income, col) = if record { (format!("KỶ LỤC MỚI: {}!", vnd(g.money)), LIME2) } else {
-        (format!("Thu nhập: {}   (cao nhất: {})", vnd(g.money), vnd(save.best)), CREAM)
+    st.center(t(("HẾT CA", "SHIFT OVER")), st.w / 2.0, 56.0, 48, AMBER);
+    let (income, col) = if record { (format!("{}: {}!", t(("KỶ LỤC MỚI", "NEW RECORD")), vnd(g.money)), LIME2) } else {
+        (format!("{}: {}   ({}: {})", t(("Thu nhập", "Income")), vnd(g.money), t(("cao nhất", "best")), vnd(save.best[g.level])), CREAM)
     };
     st.center(&income, st.w / 2.0, 92.0, 16, col);
-    st.center(&format!("Giao xong {} đơn, trễ {} đơn", g.done, g.failed), st.w / 2.0, 112.0, 16, CREAM);
-    st.center(&format!("Bị phạt {} lần, va quẹt {} lần", g.fines, g.bumps), st.w / 2.0, 132.0, 16, CREAM);
+    let (level, done, late, fines, bumps) = (t(LEVELS[g.level].name), g.done, g.failed, g.fines, g.bumps);
+    let lines = if english() {
+        [format!("{level}: {done} delivered, {late} late"), format!("Fines: {fines}, crashes: {bumps}")]
+    } else {
+        [format!("Mức {level}: giao xong {done} đơn, trễ {late} đơn"), format!("Bị phạt {fines} lần, va quẹt {bumps} lần")]
+    };
+    for (l, y) in lines.iter().zip([112.0, 132.0]) { st.center(l, st.w / 2.0, y, 16, CREAM) }
     let buy = shop(st, save, 180.0);
-    footer(st, 296.0, "CHẠY CA MỚI (ENTER)").or(buy)
+    footer(st, 296.0, t(("CHẠY CA MỚI (ENTER)", "NEW SHIFT (ENTER)"))).or(buy)
 }
 
-/// Màn hình cài đặt, cũng là tạm dừng. Trả về true khi người chơi đóng lại.
-pub fn settings(st: &Stage, save: &mut Save, row: &mut usize) -> bool {
+/// Các trang hướng dẫn: tên trang rồi từng dòng kèm màu. {fine} và {v} được thay lúc vẽ.
+const GUIDE: [(Text, &[(Color, Text)]); 2] = [
+    (("HƯỚNG DẪN CHƠI", "HOW TO PLAY"), &[
+        (AMBER, ("MỤC TIÊU", "GOAL")),
+        (CREAM, ("Ca dài 5 phút: lấy món ở quán, giao cho khách trước khi hết giờ.", "In a 5-minute shift, pick up food and deliver it in time.")),
+        (CREAM, ("Vào vòng tròn, chạy dưới 14 km/h là lấy hoặc giao được món.", "Enter the circle below 14 km/h to pick up or deliver.")),
+        (CREAM, ("Giao sớm được thêm tiền tip, món bị đổ thì trừ tiền.", "Early deliveries earn tips, spilled food costs you.")),
+        (AMBER, ("ĐIỀU KHIỂN", "CONTROLS")),
+        (CREAM, ("W/S ga, phanh   A/D bẻ lái   SPACE còi   ESC tạm dừng", "W/S gas, brake   A/D steer   SPACE horn   ESC pause")),
+        (CREAM, ("Lái theo màn hình: phím là hướng chạy, buông là thắng.", "Screen steering: keys are directions, release to brake.")),
+        (CREAM, ("Điện thoại: chạm vào màn hình là hiện nút lái.", "On phones, touch the screen to show the buttons.")),
+        (AMBER, ("TRÊN BẢN ĐỒ NHỎ", "ON THE MINIMAP")),
+        (AMBER, ("Chấm vàng: quán cần tới lấy món", "Yellow dot: shop to pick up from")),
+        (LIME2, ("Chấm xanh lá: khách đang chờ giao", "Green dot: customer waiting")),
+        (RED2, ("Ô đỏ: chốt CSGT", "Red square: traffic police")),
+        (BLUE2, ("Đường xanh dương: đang ngập, xe chạy chậm", "Blue road: flooded, slows you down")),
+    ]),
+    (("THÔNG TIN GAME", "ABOUT THE GAME"), &[
+        (AMBER, ("LUẬT ĐƯỜNG", "ROAD RULES")),
+        (CREAM, ("Leo lề, vượt đèn đỏ, ngược chiều mà CSGT thấy:", "Sidewalk, red light or wrong way in sight of a cop:")),
+        (CREAM, ("phạt {fine} và bị giữ xe 3 giây.", "a {fine} fine and 3 seconds of waiting.")),
+        (CREAM, ("Bấm còi để xe phía trước dạt ra. Tông mạnh là đổ món.", "Honk to clear the way. Hard crashes spill the food.")),
+        (CREAM, ("Mỗi ca có một cơn mưa: đường trơn, vài đoạn bị ngập.", "It rains once a shift: slippery and partly flooded.")),
+        (AMBER, ("TIẾN TRÌNH", "PROGRESS")),
+        (CREAM, ("Xong 2 đơn thì chở được hai đơn cùng lúc, xong 5 đơn thì ba.", "Two orders at once after 2 deliveries, three after 5.")),
+        (CREAM, ("Tiền dành dụm dùng để nâng cấp máy, lốp, thùng.", "Spend savings on a better engine, tires and box.")),
+        (CREAM, ("Ba mức độ khó, mỗi mức một kỷ lục riêng.", "Three difficulty levels, each with its own record.")),
+        (AMBER, ("VỀ GAME", "CREDITS")),
+        (CREAM, ("Shipper Sài Gòn {v}, viết bằng Rust và macroquad.", "Shipper Sài Gòn {v}, made with Rust and macroquad.")),
+        (CREAM, ("Phông chữ VT323, giấy phép OFL.", "VT323 font, OFL license.")),
+        (CREAM, ("dtkien-dev.github.io/shipper-sai-gon", "dtkien-dev.github.io/shipper-sai-gon")),
+    ]),
+];
+
+/// Hướng dẫn chơi và thông tin game. Phím ESC do vòng lặp chính nhận.
+pub fn guide(st: &Stage, page: &mut usize) -> Option<Pick> {
+    backdrop(st);
+    if [KeyCode::Left, KeyCode::Right, KeyCode::A, KeyCode::D].into_iter().any(is_key_pressed) { *page = 1 - *page }
+    let (title, lines) = GUIDE[*page];
+    st.center(t(title), st.w / 2.0, 56.0, 48, AMBER);
+    for (i, (c, l)) in lines.iter().enumerate() {
+        let s = t(*l).replace("{fine}", &vnd(FINE)).replace("{v}", env!("CARGO_PKG_VERSION"));
+        st.text(&s, st.w / 2.0 - 208.0, 78.0 + i as f32 * 17.0, 16, *c);
+    }
+    let other = format!("{} (A/D)", t(GUIDE[1 - *page].0));
+    if st.button(&other, Rect::new(st.w / 2.0 - 190.0, 306.0, 186.0, 30.0), true) { *page = 1 - *page }
+    st.button(t(("ĐÓNG (ESC)", "CLOSE (ESC)")), Rect::new(st.w / 2.0 + 4.0, 306.0, 186.0, 30.0), true).then_some(Pick::Back)
+}
+
+/// Màn hình cài đặt, cũng là tạm dừng. Trả về Back khi người chơi đóng lại.
+pub fn settings(st: &Stage, save: &mut Save, row: &mut usize) -> Option<Pick> {
     let old = *save;
     backdrop(st);
-    st.center("CÀI ĐẶT", st.w / 2.0, 56.0, 48, AMBER);
-    const ROWS: [&str; 4] = ["Âm lượng còi, tuýt còi", "Tiếng máy xe", "Rung khi va chạm", "Toàn màn hình"];
+    st.center(t(("CÀI ĐẶT", "OPTIONS")), st.w / 2.0, 50.0, 48, AMBER);
+    const ROWS: [Text; 6] = [
+        ("Ngôn ngữ / Language", "Ngôn ngữ / Language"),
+        ("Âm lượng còi, va chạm, mưa", "Horn, crash, rain volume"),
+        ("Âm lượng tiếng máy xe", "Engine volume"),
+        ("Rung khi va chạm", "Screen shake"),
+        ("Lái theo hướng màn hình", "Screen steering"),
+        ("Toàn màn hình", "Fullscreen"),
+    ];
     if is_key_pressed(KeyCode::Up) || is_key_pressed(KeyCode::W) { *row = (*row + ROWS.len() - 1) % ROWS.len() }
     if is_key_pressed(KeyCode::Down) || is_key_pressed(KeyCode::S) { *row = (*row + 1) % ROWS.len() }
     for (i, name) in ROWS.into_iter().enumerate() {
-        let y = 90.0 + i as f32 * 42.0;
+        let y = 68.0 + i as f32 * 36.0;
         let picked = *row == i;
-        if picked { draw_rectangle(st.w / 2.0 - 204.0, y - 4.0, 408.0, 38.0, fade(AMBER, 0.14)) }
-        st.text(name, st.w / 2.0 - 192.0, y + 20.0, 16, if picked { AMBER } else { CREAM });
-        let (less, more) = if i < 2 { ("-", "+") } else { ("TẮT", "BẬT") };
-        let minus = st.button(less, Rect::new(st.w / 2.0 + 20.0, y, 40.0, 30.0), true);
-        let plus = st.button(more, Rect::new(st.w / 2.0 + 150.0, y, 40.0, 30.0), true);
+        if picked { draw_rectangle(st.w / 2.0 - 204.0, y - 3.0, 408.0, 34.0, fade(AMBER, 0.14)) }
+        st.text(t(name), st.w / 2.0 - 192.0, y + 18.0, 16, if picked { AMBER } else { CREAM });
+        let (less, more) = match i {
+            0 => ("VIỆT", "ENG"),
+            1 | 2 => ("-", "+"),
+            _ => (t(("TẮT", "OFF")), t(("BẬT", "ON"))),
+        };
+        let minus = st.button(less, Rect::new(st.w / 2.0 + 20.0, y, 40.0, 28.0), true);
+        let plus = st.button(more, Rect::new(st.w / 2.0 + 150.0, y, 40.0, 28.0), true);
         if minus || plus { *row = i }
         let minus = minus || picked && (is_key_pressed(KeyCode::Left) || is_key_pressed(KeyCode::A));
         let plus = plus || picked && (is_key_pressed(KeyCode::Right) || is_key_pressed(KeyCode::D));
+        let pressed = minus || plus;
         let mid = st.w / 2.0 + 105.0;
-        match i {
-            0 | 1 => {
-                save.adjust(i, plus as i32 - minus as i32);
-                let v = save.volume(i);
-                bar(mid - 36.0, y + 11.0, 72.0, 8.0, v, if v > 0.0 { LIME2 } else { RED2 });
+        let state = |on: bool| t(if on { ("đang bật", "on") } else { ("đang tắt", "off") });
+        let now = match i {
+            0 => {
+                if pressed { save.english = plus }
+                if save.english { "English" } else { "Tiếng Việt" }
             }
-            2 => {
-                if minus || plus { save.steady = minus }
-                st.center(if save.steady { "đang tắt" } else { "đang bật" }, mid, y + 20.0, 16, CREAM);
+            1 | 2 => {
+                save.adjust(i - 1, plus as i32 - minus as i32);
+                let v = save.volume(i - 1);
+                st.center(&format!("{:.0}%", v * 100.0), mid, y + 12.0, 16, CREAM);
+                bar(mid - 36.0, y + 17.0, 72.0, 7.0, v, LIME2);
+                continue;
+            }
+            3 => {
+                if pressed { save.steady = minus }
+                state(!save.steady)
+            }
+            4 => {
+                if pressed { save.screen = plus }
+                state(save.screen)
             }
             // Trình duyệt tự thoát toàn màn hình được nên không ghi nhớ trạng thái.
-            _ => if minus || plus { set_fullscreen(plus) },
-        }
+            _ => {
+                if pressed { set_fullscreen(plus) }
+                continue;
+            }
+        };
+        st.center(now, mid, y + 18.0, 16, CREAM);
     }
     if *save != old { save.store() }
-    st.center("Mũi tên để chọn và chỉnh, hoặc bấm nút", st.w / 2.0, 280.0, 16, fade(CREAM, 0.7));
-    st.button("ĐÓNG (ESC)", Rect::new(st.w / 2.0 - 80.0, 302.0, 160.0, 30.0), true)
+    st.center(t(("Mũi tên để chọn và chỉnh, hoặc bấm nút", "Arrow keys to pick and change, or use the buttons")), st.w / 2.0, 296.0, 16, fade(CREAM, 0.7));
+    if st.button(t(GUIDE_KEY), Rect::new(st.w / 2.0 - 190.0, 306.0, 186.0, 30.0), true) { return Some(Pick::Guide) }
+    st.button(t(("ĐÓNG (ESC)", "CLOSE (ESC)")), Rect::new(st.w / 2.0 + 4.0, 306.0, 186.0, 30.0), true).then_some(Pick::Back)
 }
 
 /// Nút lái cảm ứng: tâm x, y và bán kính, theo thứ tự trái, phải, phanh, ga, còi.
@@ -158,7 +273,8 @@ pub fn pads(st: &Stage) -> Input {
     Input { gas, brake, left, right, horn }
 }
 
-pub fn draw_pads(st: &Stage, i: &Input) {
+/// `screen` là lái theo hướng màn hình: nút ga và phanh thành lên và xuống.
+pub fn draw_pads(st: &Stage, i: &Input, screen: bool) {
     for ((x, y, r), on) in PADS.into_iter().zip([i.left, i.right, i.brake, i.gas, i.horn]) {
         draw_circle(x, y, r, fade(INK, if on { 0.8 } else { 0.5 }));
         draw_circle_lines(x, y, r, 2.0, fade(if on { AMBER } else { CREAM }, 0.8));
@@ -167,7 +283,8 @@ pub fn draw_pads(st: &Stage, i: &Input) {
         let (x, y, _) = PADS[k];
         draw_triangle(vec2(x + side * 18.0, y), vec2(x - side * 12.0, y - 16.0), vec2(x - side * 12.0, y + 16.0), CREAM);
     }
-    for (k, s) in [(2, "PHANH"), (3, "GA"), (4, "CÒI")] { st.center(s, PADS[k].0, PADS[k].1 + 5.0, 16, CREAM) }
+    let [down, up] = if screen { [("XUỐNG", "DOWN"), ("LÊN", "UP")] } else { [("PHANH", "BRAKE"), ("GA", "GAS")] };
+    for (k, s) in [(2, down), (3, up), (4, ("CÒI", "HORN"))] { st.center(t(s), PADS[k].0, PADS[k].1 + 5.0, 16, CREAM) }
 }
 
 #[cfg(test)]
@@ -186,5 +303,13 @@ mod tests {
         }
         assert_eq!(pressed(&[vec2(48.0, 306.0), vec2(588.0, 302.0)]), [true, false, false, true, false]);
         assert_eq!(pressed(&[vec2(320.0, 180.0)]), [false; 5]);
+    }
+
+    #[test]
+    fn guide_lines_fit_the_panel_in_both_languages() {
+        // Phông VT323 cỡ 16 rộng 6,4 điểm mỗi chữ; khung chữ rộng 416.
+        for (_, (vi, en)) in GUIDE.iter().flat_map(|(_, lines)| lines.iter()) {
+            for s in [vi, en] { assert!(s.chars().count() <= 65, "{s}") }
+        }
     }
 }
