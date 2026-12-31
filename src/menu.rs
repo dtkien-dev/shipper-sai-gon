@@ -1,5 +1,6 @@
 //! Màn hình ngoài lúc lái: tiêu đề, hết ca, cài đặt; và nút lái cho màn hình cảm ứng.
 use crate::game::{Game, Input, FINE, LEVELS, UPGRADES};
+use crate::goals::{MEDALS, MISSIONS};
 use crate::lang::{english, t, vnd, Text};
 use crate::save::Save;
 use macroquad::prelude::*;
@@ -16,6 +17,10 @@ pub enum Pick {
     Go,
     Back,
     Guide,
+    Medals,
+    Lesson,
+    /// Bỏ qua ca tập lái.
+    Skip,
 }
 
 /// Biểu tượng tròn: shipper áo xanh chạy ngang mặt trời lặn.
@@ -90,11 +95,13 @@ pub fn title(st: &Stage, save: &Save, touch: bool) -> Option<Pick> {
         t(("Leo lề, vượt đỏ, ngược chiều: nhanh hơn thật,", "Sidewalks, red lights, wrong way: faster indeed,")),
         &format!("{} {}.", t(("nhưng CSGT thấy là phạt", "but if a cop sees you, the fine is")), vnd(FINE)),
         t(("Tông xe làm hỏng món, khách trừ tiền.", "Crashes spoil the food and cut your pay.")),
-        &format!("{}: {}", t(("Kỷ lục một ca", "Best shift")), vnd(save.best.into_iter().max().unwrap_or(0))),
     ].into_iter().enumerate() {
         st.center(l, st.w / 2.0, 122.0 + i as f32 * 15.0, 16, CREAM);
     }
-    let buy = shop(st, save, 204.0);
+    let medals = format!("{} {}/{} (T)   {} {}", t(("THÀNH TÍCH", "ACHIEVEMENTS")), save.medals.count_ones(), MEDALS.len(),
+        t(("KỶ LỤC", "BEST")), vnd(save.best.into_iter().max().unwrap_or(0)));
+    let medals = st.button(&medals, Rect::new(st.w / 2.0 - 150.0, 186.0, 300.0, 20.0), true).then_some(Pick::Medals);
+    let buy = shop(st, save, 207.0).or(medals);
     footer(st, 312.0, t(("BẮT ĐẦU CA 5 PHÚT (ENTER)", "START 5-MIN SHIFT (ENTER)"))).or(buy)
 }
 
@@ -115,13 +122,25 @@ pub fn levels(st: &Stage, save: &mut Save) -> Option<Pick> {
         st.center(&format!("{}. {} {}", t(l.note), t(("Kỷ lục", "Best")), vnd(save.best[k])), st.w / 2.0, y + 43.0, 16, CREAM);
     }
     st.center(t(("Thấy ngược tay? Bật lái theo màn hình trong CÀI ĐẶT", "Steering feels reversed? Turn on screen steering in OPTIONS")), st.w / 2.0, 276.0, 16, fade(CREAM, 0.7));
-    if st.button(t(("VÀO CA (ENTER)", "GO (ENTER)")), Rect::new(st.w / 2.0 - 190.0, 296.0, 230.0, 28.0), true) { pick = Some(Pick::Go) }
-    if st.button(t(("QUAY LẠI (ESC)", "BACK (ESC)")), Rect::new(st.w / 2.0 + 48.0, 296.0, 142.0, 28.0), true) { pick = Some(Pick::Back) }
+    if st.button(t(("VÀO CA (ENTER)", "GO (ENTER)")), Rect::new(st.w / 2.0 - 190.0, 296.0, 180.0, 28.0), true) { pick = Some(Pick::Go) }
+    if st.button(t(("TẬP LÁI (L)", "LESSON (L)")), Rect::new(st.w / 2.0 - 2.0, 296.0, 92.0, 28.0), true) { pick = Some(Pick::Lesson) }
+    if st.button(t(("QUAY LẠI (ESC)", "BACK (ESC)")), Rect::new(st.w / 2.0 + 98.0, 296.0, 92.0, 28.0), true) { pick = Some(Pick::Back) }
     pick
 }
 
-pub fn over(st: &Stage, save: &Save, g: &Game, record: bool) -> Option<Pick> {
+pub fn over(st: &Stage, save: &Save, g: &Game, record: bool, medals: i32) -> Option<Pick> {
     backdrop(st);
+    let next = t(("CHẠY CA MỚI (ENTER)", "NEW SHIFT (ENTER)"));
+    if g.lesson.is_some() {
+        st.center(t(("BIẾT LÁI RỒI!", "YOU CAN RIDE!")), st.w / 2.0, 56.0, 48, AMBER);
+        for (l, y) in [
+            (("Tiền ca tập không tính. Ca thật dài 5 phút, đơn nào cũng có hạn giờ.", "Practice pay is not kept. Real shifts last 5 minutes, orders expire."), 96.0),
+            (("Leo lề, vượt đỏ, ngược chiều mà CSGT thấy là bị phạt.", "Sidewalks, red lights and wrong way get you fined near cops."), 116.0),
+            (("Mỗi ca có một nhiệm vụ, làm xong được thưởng thêm.", "Each shift has a mission that pays a bonus."), 136.0),
+        ] { st.center(t(l), st.w / 2.0, y, 16, CREAM) }
+        let buy = shop(st, save, 180.0);
+        return footer(st, 296.0, next).or(buy);
+    }
     st.center(t(("HẾT CA", "SHIFT OVER")), st.w / 2.0, 56.0, 48, AMBER);
     let (income, col) = if record { (format!("{}: {}!", t(("KỶ LỤC MỚI", "NEW RECORD")), vnd(g.money)), LIME2) } else {
         (format!("{}: {}   ({}: {})", t(("Thu nhập", "Income")), vnd(g.money), t(("cao nhất", "best")), vnd(save.best[g.level])), CREAM)
@@ -133,13 +152,22 @@ pub fn over(st: &Stage, save: &Save, g: &Game, record: bool) -> Option<Pick> {
     } else {
         [format!("Mức {level}: giao xong {done} đơn, trễ {late} đơn"), format!("Bị phạt {fines} lần, va quẹt {bumps} lần")]
     };
-    for (l, y) in lines.iter().zip([112.0, 132.0]) { st.center(l, st.w / 2.0, y, 16, CREAM) }
+    for (l, y) in lines.iter().zip([108.0, 124.0]) { st.center(l, st.w / 2.0, y, 16, CREAM) }
+    let (state, col) = if g.mission_done { (format!("+{}", vnd(g.bonus())), LIME2) } else { (t(("chưa xong", "not done")).into(), CREAM) };
+    st.center(&format!("{}: {}, {state}", t(("Nhiệm vụ", "Mission")), t(MISSIONS[g.mission].0)), st.w / 2.0, 140.0, 16, col);
+    let won: Vec<_> = MEDALS.iter().enumerate().filter(|(k, _)| medals >> k & 1 == 1).map(|(_, m)| m).collect();
+    if let [first, rest @ ..] = &won[..] {
+        // Mở nhiều cái một lúc thì chỉ nêu tên cái đầu cho vừa một dòng.
+        let more = if rest.is_empty() { String::new() } else { format!(" (+{})", rest.len()) };
+        let pay: i32 = won.iter().map(|m| m.pay).sum();
+        st.center(&format!("{}: {}{more}, +{}", t(("Thành tích mới", "New achievement")), t(first.name), vnd(pay)), st.w / 2.0, 160.0, 16, LIME2);
+    }
     let buy = shop(st, save, 180.0);
-    footer(st, 296.0, t(("CHẠY CA MỚI (ENTER)", "NEW SHIFT (ENTER)"))).or(buy)
+    footer(st, 296.0, next).or(buy)
 }
 
 /// Các trang hướng dẫn: tên trang rồi từng dòng kèm màu. {fine} và {v} được thay lúc vẽ.
-const GUIDE: [(Text, &[(Color, Text)]); 2] = [
+const GUIDE: [(Text, &[(Color, Text)]); 3] = [
     (("HƯỚNG DẪN CHƠI", "HOW TO PLAY"), &[
         (AMBER, ("MỤC TIÊU", "GOAL")),
         (CREAM, ("Ca dài 5 phút: lấy món ở quán, giao cho khách trước khi hết giờ.", "In a 5-minute shift, pick up food and deliver it in time.")),
@@ -165,25 +193,43 @@ const GUIDE: [(Text, &[(Color, Text)]); 2] = [
         (CREAM, ("Xong 2 đơn thì chở được hai đơn cùng lúc, xong 5 đơn thì ba.", "Two orders at once after 2 deliveries, three after 5.")),
         (CREAM, ("Tiền dành dụm dùng để nâng cấp máy, lốp, thùng.", "Spend savings on a better engine, tires and box.")),
         (CREAM, ("Ba mức độ khó, mỗi mức một kỷ lục riêng.", "Three difficulty levels, each with its own record.")),
+        (CREAM, ("Nhiệm vụ mỗi ca và thành tích đều có tiền thưởng.", "Shift missions and achievements pay bonuses.")),
         (AMBER, ("VỀ GAME", "CREDITS")),
         (CREAM, ("Shipper Sài Gòn {v}, viết bằng Rust và macroquad.", "Shipper Sài Gòn {v}, made with Rust and macroquad.")),
         (CREAM, ("Phông chữ VT323, giấy phép OFL.", "VT323 font, OFL license.")),
         (CREAM, ("dtkien-dev.github.io/shipper-sai-gon", "dtkien-dev.github.io/shipper-sai-gon")),
     ]),
+    // Các dòng lấy từ MEDALS vì còn tùy đã mở hay chưa.
+    (("THÀNH TÍCH", "ACHIEVEMENTS"), &[]),
 ];
 
+pub const MEDAL_PAGE: usize = 2;
+
 /// Hướng dẫn chơi và thông tin game. Phím ESC do vòng lặp chính nhận.
-pub fn guide(st: &Stage, page: &mut usize) -> Option<Pick> {
+pub fn guide(st: &Stage, save: &Save, page: &mut usize) -> Option<Pick> {
     backdrop(st);
-    if [KeyCode::Left, KeyCode::Right, KeyCode::A, KeyCode::D].into_iter().any(is_key_pressed) { *page = 1 - *page }
+    if is_key_pressed(KeyCode::Left) || is_key_pressed(KeyCode::A) { *page = (*page + GUIDE.len() - 1) % GUIDE.len() }
+    if is_key_pressed(KeyCode::Right) || is_key_pressed(KeyCode::D) { *page = (*page + 1) % GUIDE.len() }
     let (title, lines) = GUIDE[*page];
     st.center(t(title), st.w / 2.0, 56.0, 48, AMBER);
     for (i, (c, l)) in lines.iter().enumerate() {
         let s = t(*l).replace("{fine}", &vnd(FINE)).replace("{v}", env!("CARGO_PKG_VERSION"));
         st.text(&s, st.w / 2.0 - 208.0, 78.0 + i as f32 * 17.0, 16, *c);
     }
-    let other = format!("{} (A/D)", t(GUIDE[1 - *page].0));
-    if st.button(&other, Rect::new(st.w / 2.0 - 190.0, 306.0, 186.0, 30.0), true) { *page = 1 - *page }
+    if *page == MEDAL_PAGE {
+        for (k, m) in MEDALS.iter().enumerate() {
+            let (x, y) = (st.w / 2.0 - 208.0, 84.0 + k as f32 * 22.0);
+            let got = save.medals >> k & 1 == 1;
+            let c = if got { LIME2 } else { CREAM };
+            st.text(&format!("[{}] {}", if got { "x" } else { " " }, t(m.name)), x, y, 16, c);
+            st.text(t(m.note), x + 156.0, y, 16, c);
+            st.text(&vnd(m.pay), x + 362.0, y, 16, c);
+        }
+        st.center(&format!("{}: {}", t(("Tổng số đơn đã giao", "Orders delivered so far")), save.total), st.w / 2.0, 290.0, 16, AMBER);
+    }
+    let next = (*page + 1) % GUIDE.len();
+    let other = format!("{} (A/D)", t(GUIDE[next].0));
+    if st.button(&other, Rect::new(st.w / 2.0 - 190.0, 306.0, 186.0, 30.0), true) { *page = next }
     st.button(t(("ĐÓNG (ESC)", "CLOSE (ESC)")), Rect::new(st.w / 2.0 + 4.0, 306.0, 186.0, 30.0), true).then_some(Pick::Back)
 }
 

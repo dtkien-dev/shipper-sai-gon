@@ -1,8 +1,10 @@
 mod game;
+mod goals;
 mod lang;
 mod menu;
 mod save;
 use game::*;
+use goals::{award, LESSON, MISSIONS};
 use lang::{t, vnd};
 use macroquad::input::utils::{register_input_subscriber, repeat_all_miniquad_input};
 use macroquad::prelude::*;
@@ -30,7 +32,11 @@ async fn main() {
     let mut snd = Sounds::new().await;
     let mut save = Save::load();
     let mut g = Game::new(7, save.gear, 1);
+    // Ca này chỉ làm nền cho menu, không hiện lời báo nhiệm vụ.
+    g.toast.1 = 0.0;
     let mut record = false;
+    // Các thành tích vừa mở ở ca mới xong.
+    let mut medals = 0;
     let mut playing = st.demo();
     let mut cam_at = g.me.pos;
     let mut acc = 0.0;
@@ -51,26 +57,41 @@ async fn main() {
         if away.0 && !idle && !st.demo() { settings = settings.or(Some(0)) }
         let esc = is_key_pressed(KeyCode::Escape);
         lang::set(save.english);
+        // Vào ca trong khung hình này: true là ca tập lái.
+        let mut begin = None;
         if guide.is_some() {
             if esc || pick == Some(Pick::Back) { guide = None }
         } else if is_key_pressed(KeyCode::H) || pick == Some(Pick::Guide) {
             guide = Some(0);
         } else if choosing {
             if is_key_pressed(KeyCode::Enter) || pick == Some(Pick::Go) {
-                save.store();
-                g = Game::new((get_time() * 1000.0) as u64, save.gear, save.level);
-                cam_at = g.me.pos;
-                (playing, choosing) = (true, false);
+                begin = Some(false);
+            } else if is_key_pressed(KeyCode::L) || pick == Some(Pick::Lesson) {
+                begin = Some(true);
             } else if esc || pick == Some(Pick::Back) {
                 choosing = false;
             }
         } else if esc || pick == Some(Pick::Settings) || settings.is_some() && pick == Some(Pick::Back) {
             settings = if settings.is_none() { Some(0) } else { None };
+        } else if !idle && settings.is_none() && g.lesson.is_some() && (is_key_pressed(KeyCode::Enter) || pick == Some(Pick::Skip)) {
+            save.learned = true;
+            save.store();
+            (playing, choosing) = (false, true);
         } else if idle && settings.is_none() {
             for (k, key) in [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3].into_iter().enumerate() {
                 if (is_key_pressed(key) || pick == Some(Pick::Buy(k))) && save.buy(k) { save.store() }
             }
-            choosing = is_key_pressed(KeyCode::Enter) || pick == Some(Pick::Start);
+            if is_key_pressed(KeyCode::T) || pick == Some(Pick::Medals) { guide = Some(menu::MEDAL_PAGE) }
+            if is_key_pressed(KeyCode::Enter) || pick == Some(Pick::Start) {
+                if save.learned { choosing = true } else { begin = Some(true) }
+            }
+        }
+        if let Some(lesson) = begin {
+            save.store();
+            let seed = (get_time() * 1000.0) as u64;
+            g = if lesson { Game::lesson(seed, save.gear) } else { Game::new(seed, save.gear, save.level) };
+            cam_at = g.me.pos;
+            (playing, choosing) = (true, false);
         }
         // Phím đang giữ: để vẽ nút cảm ứng, và để xe hiểu theo kiểu lái đã chọn.
         let keys = if st.demo() { g.bot() } else {
@@ -94,7 +115,10 @@ async fn main() {
                 acc -= DT;
             }
             if g.over() {
-                record = save.finish(g.money, g.level);
+                if g.lesson.is_some() { save.learned = true } else {
+                    record = save.finish(g.money, g.level);
+                    medals = award(&mut save, &g);
+                }
                 if !st.demo() { save.store() }
             }
         }
@@ -128,7 +152,7 @@ async fn main() {
         overlay(&st, &cam, &g, &path, touch);
         pick = None;
         if let Some(page) = &mut guide {
-            pick = menu::guide(&st, page);
+            pick = menu::guide(&st, &save, page);
         } else if let Some(row) = &mut settings {
             let horn = save.volume(0);
             pick = menu::settings(&st, &mut save, row);
@@ -138,9 +162,15 @@ async fn main() {
         } else if !playing {
             pick = menu::title(&st, &save, touch);
         } else if g.over() {
-            pick = menu::over(&st, &save, &g, record);
+            pick = menu::over(&st, &save, &g, record, medals);
         } else {
             if touch { menu::draw_pads(&st, &keys, save.screen) }
+            if let Some(k) = g.lesson {
+                let x = st.w / 2.0;
+                st.tag(&format!("{} {}/{}", t(("TẬP LÁI", "LESSON")), k + 1, LESSON.len()), x, 262.0, 16, AMBER);
+                st.tag(t(LESSON[k][if save.screen { 2 } else { touch as usize }]), x, 282.0, 16, CREAM);
+                if st.button(t(("BỎ QUA (ENTER)", "SKIP (ENTER)")), Rect::new(x - 60.0, 306.0, 120.0, 28.0), true) { pick = Some(Pick::Skip) }
+            }
             if st.button("II", Rect::new(st.w - 162.0, 6.0, 30.0, 26.0), true) { pick = Some(Pick::Settings) }
         }
         st.end().await;
@@ -208,6 +238,15 @@ fn overlay(st: &Stage, cam: &Cam, g: &Game, path: &[Vec2], touch: bool) {
         st.text(verb(o), 12.0, y + 12.0, 16, tint(o));
         st.text(o.name(), 72.0, y + 12.0, 16, CREAM);
         st.text(&format!("{:.0}s", o.left), 190.0, y + 12.0, 16, if o.left / o.limit > 0.3 { CREAM } else { RED2 });
+    }
+
+    if g.lesson.is_none() {
+        let (name, goal, _) = MISSIONS[g.mission];
+        let y = 62.0 + (g.orders.len() - 1) as f32 * 18.0;
+        panel(6.0, y, 216.0, 16.0);
+        let (now, c) = if g.mission_done { (t(("XONG", "DONE")).into(), LIME2) } else { (format!("{}/{goal}", g.runs[g.mission]), CREAM) };
+        st.text(t(name), 12.0, y + 12.0, 16, c);
+        st.text(&now, 190.0, y + 12.0, 16, c);
     }
 
     let money = vnd(g.money);
