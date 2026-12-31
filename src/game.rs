@@ -1,4 +1,5 @@
 //! Luật chơi của Shipper Sài Gòn, không phụ thuộc cửa sổ hay bàn phím.
+use crate::goals::*;
 use crate::lang::{english, t, vnd, Text};
 use macroquad::prelude::*;
 use pho::sim::*;
@@ -15,6 +16,8 @@ const SHIFT: f32 = 300.0;
 const START: Vec2 = vec2(2.5 * S, 2.0 * S + 3.0);
 /// Mỗi ca có một cơn mưa dài chừng này giây.
 const SHOWER: f32 = 110.0;
+/// Số xe trên đường trong ca tập lái.
+const LESSON_TRAFFIC: usize = 15;
 
 /// Cấp độ của từng món trong UPGRADES, 0 là đồ zin.
 pub type Gear = [i32; 3];
@@ -123,6 +126,13 @@ pub struct Game {
     pub failed: u32,
     pub fines: u32,
     pub bumps: u32,
+    /// Số đếm cho nhiệm vụ, xem các hằng vị trí trong goals.
+    pub runs: [u32; MISSIONS.len()],
+    /// Nhiệm vụ của ca, là vị trí trong MISSIONS.
+    pub mission: usize,
+    pub mission_done: bool,
+    /// Bước đang tập, None là ca thật.
+    pub lesson: Option<usize>,
     pub cops: Vec<Cop>,
     pub held: f32,
     pub honk: f32,
@@ -162,13 +172,45 @@ impl Game {
         let mut g = Game {
             orders: vec![new_order(&sim, me.pos, &[], 0, &LEVELS[level])], sim, level, me, gear: gear.map(|l| l as f32),
             money: 0, left: SHIFT, done: 0, failed: 0, fines: 0, bumps: 0,
+            runs: [0; MISSIONS.len()], mission: 0, mission_done: false, lesson: None,
             cops: vec![], held: 0.0, honk: 0.0, toast: (String::new(), 0.0, AMBER),
             grace: 0.0, slip: 0.0, yaw: 0.0, jolt: 0.0, rain: 0.0, rain_at: 0.0, bump_cd: 0.0, cop_timer: 0.0, inside: None,
         };
         g.rain_at = g.sim.rand(30.0, 120.0);
         g.sim.bodies = vec![g.me];
         for _ in 0..LEVELS[level].traffic.1 * 3 { g.fill(8.0) }
+        g.mission = g.sim.pick(MISSIONS.len());
+        g.say(format!("{}: {}, {} {}", t(("Nhiệm vụ", "Mission")), t(MISSIONS[g.mission].0), t(("thưởng", "bonus")), vnd(g.bonus())), AMBER);
+        g.toast.1 = 6.0;
         g
+    }
+
+    /// Ca tập lái: đường vắng, không CSGT, không mưa, không tính giờ; giao xong một đơn là hết.
+    pub fn lesson(seed: u64, gear: Gear) -> Self {
+        let mut g = Self::new(seed, gear, 0);
+        g.lesson = Some(0);
+        g.sim.agents.truncate(LESSON_TRAFFIC);
+        g.toast.1 = 0.0;
+        g
+    }
+
+    /// Tiền thưởng nhiệm vụ của ca này.
+    pub fn bonus(&self) -> i32 {
+        (MISSIONS[self.mission].2 as f32 * LEVELS[self.level].pay) as i32
+    }
+
+    /// Làm được bước đang tập thì sang bước kế.
+    fn teach(&mut self, i: &Input) {
+        let Some(k) = self.lesson else { return };
+        let ok = match k {
+            0 => self.me.speed > 4.0,
+            1 => (wrap(self.me.heading * 4.0) / 4.0).abs() > 0.3,
+            2 => i.brake && self.me.speed < 3.0,
+            3 => self.done > 0 || self.orders[0].carrying,
+            _ => self.done > 0,
+        };
+        if !ok { return }
+        if k + 1 < LESSON.len() { self.lesson = Some(k + 1) } else { self.left = 0.0 }
     }
 
     pub fn over(&self) -> bool {
@@ -193,7 +235,8 @@ impl Game {
     fn fill(&mut self, min: f32) {
         let (from, most) = LEVELS[self.level].traffic;
         // Đầu ca đường thoáng, giao càng nhiều đơn càng đông.
-        if self.sim.agents.len() >= (from + self.done as usize * 16).min(most) { return }
+        let cap = if self.lesson.is_some() { LESSON_TRAFFIC } else { (from + self.done as usize * 16).min(most) };
+        if self.sim.agents.len() >= cap { return }
         let es: Vec<usize> = self.sim.map.open_edges().collect();
         let e = es[self.sim.pick(es.len())];
         let (mut a, mut b) = self.sim.map.ends(e);
@@ -205,7 +248,7 @@ impl Game {
     }
 
     pub fn step(&mut self, i: &Input) {
-        self.left -= DT;
+        if self.lesson.is_none() { self.left -= DT }
         for t in [&mut self.held, &mut self.honk, &mut self.grace, &mut self.bump_cd, &mut self.jolt, &mut self.toast.1] {
             *t = (*t - DT).max(0.0);
         }
@@ -228,6 +271,7 @@ impl Game {
         for _ in 0..3 { self.fill(48.0) }
         self.police();
         self.deliver();
+        self.teach(i);
     }
 
     /// Mưa tạnh rồi nước còn rút chậm, nên đường ngập lâu hơn mưa.
@@ -339,6 +383,7 @@ impl Game {
         if hit > 3.0 && self.bump_cd <= 0.0 {
             self.bump_cd = 1.0;
             self.bumps += 1;
+            self.runs[NO_BUMP] = 0;
             self.jolt = (hit / 12.0).min(1.0);
             let spill = hit * 0.02 * (1.0 - self.gear[2] * 0.2);
             for o in self.orders.iter_mut().filter(|o| o.carrying) { o.food = (o.food - spill).max(0.0) }
@@ -353,7 +398,7 @@ impl Game {
     /// Đổi chốt CSGT mỗi 45 giây.
     fn patrol(&mut self) {
         self.cop_timer -= DT;
-        if self.cop_timer > 0.0 { return }
+        if self.cop_timer > 0.0 || self.lesson.is_some() { return }
         self.cop_timer = 45.0;
         self.sim.map.nodes.iter_mut().for_each(|n| n.police = false);
         self.cops.clear();
@@ -398,6 +443,7 @@ impl Game {
         if !seen || self.grace > 0.0 { return }
         self.money -= FINE;
         self.fines += 1;
+        self.runs[NO_FINE] = 0;
         self.held = 3.0;
         self.grace = 9.0;
         self.say(format!("{} {}: {why}", t(("TOÉT! Phạt", "TWEET! Fined")), vnd(FINE)), RED2);
@@ -405,10 +451,11 @@ impl Game {
 
     fn deliver(&mut self) {
         for mut o in std::mem::take(&mut self.orders) {
-            o.left -= DT;
+            if self.lesson.is_none() { o.left -= DT }
             let here = self.me.pos.distance(o.target()) <= REACH && self.me.speed.abs() <= 4.0;
             if o.left <= 0.0 {
                 self.failed += 1;
+                self.runs[NO_LATE] = 0;
                 self.say(format!("{} {}", t(o.customer), t(("hủy đơn vì chờ quá lâu", "cancelled, waited too long"))), RED2);
             } else if !here {
                 self.orders.push(o);
@@ -423,6 +470,14 @@ impl Game {
                 self.done += 1;
                 let (got, tip) = (vnd(got), vnd(tip));
                 self.say(if english() { format!("Delivered! +{got} (incl. {tip} tip)") } else { format!("Giao xong! +{got} (gồm {tip} tiền tip)") }, LIME2);
+                for k in [DONE, NO_BUMP, NO_FINE, NO_LATE] { self.runs[k] += 1 }
+                self.runs[WET] += (self.rain > 0.0) as u32;
+                self.runs[EARLY] += (o.left >= o.limit * 0.5) as u32;
+                if self.lesson.is_none() && !self.mission_done && self.runs[self.mission] >= MISSIONS[self.mission].1 {
+                    self.mission_done = true;
+                    self.money += self.bonus();
+                    self.say(format!("{} +{}", t(("XONG NHIỆM VỤ!", "MISSION COMPLETE!")), vnd(self.bonus())), LIME2);
+                }
             }
         }
         // Quen việc rồi thì nhận tới hai, ba đơn cùng lúc.
@@ -566,7 +621,7 @@ mod tests {
                 let i = g.bot();
                 g.step(&i);
             }
-            println!("đơn {} trễ {} tiền {} phạt {} va {}", g.done, g.failed, g.money, g.fines, g.bumps);
+            println!("đơn {} trễ {} tiền {} phạt {} va {} nhiệm vụ {} {}", g.done, g.failed, g.money, g.fines, g.bumps, g.mission, g.mission_done);
             (g.done, g.money)
         })).collect();
         let (done, money) = shifts.into_iter().map(|h| h.join().unwrap()).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
@@ -778,6 +833,47 @@ mod tests {
         assert_eq!((g.done, g.failed, g.orders.len()), (6, 1, 3));
         assert!(g.money > 0);
         assert_eq!(g.orders.iter().filter(|o| o.carrying).map(|o| o.customer).collect::<Vec<_>>(), [kept]);
+    }
+
+    #[test]
+    fn a_mission_pays_once_and_a_streak_breaks_on_a_mistake() {
+        let mut g = Game::new(5, [0; 3], 1);
+        g.sim.agents.clear();
+        g.mission = NO_LATE;
+        let give = |g: &mut Game, late: bool| {
+            g.orders.truncate(1);
+            (g.orders[0].carrying, g.orders[0].to) = (true, g.me.pos);
+            if late { g.orders[0].left = 0.0 }
+            let before = g.money;
+            g.deliver();
+            g.money - before
+        };
+        for _ in 0..3 { give(&mut g, false); }
+        give(&mut g, true);
+        assert_eq!(g.runs[NO_LATE], 0);
+        for _ in 0..3 { give(&mut g, false); }
+        assert!(!g.mission_done);
+        assert!(give(&mut g, false) > g.bonus());
+        assert!(g.mission_done);
+        let paid = g.orders[0].pay + 30;
+        assert!(give(&mut g, false) <= paid, "chỉ thưởng một lần");
+    }
+
+    #[test]
+    fn the_lesson_walks_through_every_step_without_time_or_police() {
+        for seed in 1..=6 {
+            let mut g = Game::lesson(seed, [0; 3]);
+            let mut seen = vec![];
+            for _ in 0..(600.0 / DT) as usize {
+                if g.over() { break }
+                if seen.last() != g.lesson.as_ref() { seen.extend(g.lesson) }
+                let i = g.bot();
+                g.step(&i);
+                assert!(g.cops.is_empty() && g.rain == 0.0 && g.failed == 0);
+            }
+            assert!(g.over() && g.done == 1, "seed {seed} kẹt ở bước {:?}", g.lesson);
+            assert_eq!(seen, [0, 1, 2, 3, 4]);
+        }
     }
 
     #[test]

@@ -17,9 +17,15 @@ pub struct Save {
     /// Lái theo hướng trên màn hình thay vì theo đầu xe.
     pub screen: bool,
     pub english: bool,
+    /// Đã tập lái (hoặc bỏ qua), bấm chơi là vào thẳng chọn mức.
+    pub learned: bool,
+    /// Tổng số đơn đã giao từ trước tới giờ.
+    pub total: i32,
+    /// Mỗi bit là một thành tích đã mở trong MEDALS.
+    pub medals: i32,
 }
 
-const FIELDS: usize = 13;
+const FIELDS: usize = 16;
 /// Số nấc âm lượng.
 const LOUD: i32 = 5;
 /// Giá lên từng cấp, nghìn đồng.
@@ -30,11 +36,13 @@ impl Save {
     /// Dữ liệu thiếu hoặc hỏng thì coi như 0.
     fn from_nums(v: [i32; FIELDS]) -> Self {
         // Kỷ lục từ trước khi có mức độ khó được tính cho mức trung bình.
-        let [medium, purse, a, b, c, horn, engine, steady, level, screen, easy, hard, english] = v.map(|n| n.max(0));
+        let [medium, purse, a, b, c, horn, engine, steady, level, screen, easy, hard, english, learned, total, medals] = v.map(|n| n.max(0));
         Save {
             best: [easy, medium, hard], purse, gear: [a, b, c].map(|n| n.min(TOP)),
             quiet: [horn, engine].map(|n| n.min(LOUD)), steady: steady > 0,
             level: level.min(2) as usize, screen: screen > 0, english: english > 0,
+            // Người đã có kỷ lục từ bản cũ thì khỏi tập lại.
+            learned: learned + easy + medium + hard > 0, total, medals,
         }
     }
 
@@ -42,7 +50,8 @@ impl Save {
         let [a, b, c] = self.gear;
         let [horn, engine] = self.quiet;
         let [easy, medium, hard] = self.best;
-        [medium, self.purse, a, b, c, horn, engine, self.steady as i32, self.level as i32, self.screen as i32, easy, hard, self.english as i32]
+        [medium, self.purse, a, b, c, horn, engine, self.steady as i32, self.level as i32, self.screen as i32, easy, hard, self.english as i32,
+            self.learned as i32, self.total, self.medals]
     }
 
     pub fn load() -> Self {
@@ -58,6 +67,7 @@ impl Save {
         let record = money > self.best[level];
         self.best[level] = self.best[level].max(money);
         self.purse = (self.purse + money).max(0);
+        self.learned = true;
         record
     }
 
@@ -149,18 +159,18 @@ mod tests {
         std::fs::write(&file, "rác -5").unwrap();
         assert_eq!(Save::from_nums(store::read_at(&file)), Save::default());
         std::fs::write(&file, "312").unwrap();
-        assert_eq!(Save::from_nums(store::read_at(&file)), Save { best: [0, 312, 0], ..Default::default() });
+        assert_eq!(Save::from_nums(store::read_at(&file)), Save { best: [0, 312, 0], learned: true, ..Default::default() });
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn settings_are_kept_and_old_saves_start_loud() {
-        let mut s = Save::from_nums([312, 40, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut s = Save::from_nums([312, 40, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!((s.volume(0), s.volume(1), s.steady), (1.0, 1.0, false));
         s.adjust(0, 1);
         assert_eq!(s.volume(0), 1.0);
         for _ in 0..9 { s.adjust(1, -1) }
-        (s.steady, s.level, s.screen, s.english) = (true, 2, true, true);
+        (s.steady, s.level, s.screen, s.english, s.total, s.medals) = (true, 2, true, true, 12, 0b101);
         assert_eq!((s.volume(0), s.volume(1)), (1.0, 0.0));
         assert_eq!(Save::from_nums(s.nums()), s);
     }
