@@ -135,7 +135,7 @@ impl Map {
         let v = self.nx * self.ny;
         self.edges[n].open
             || self.edges[v + n].open
-            || n % self.nx > 0 && self.edges[n - 1].open
+            || !n.is_multiple_of(self.nx) && self.edges[n - 1].open
             || n >= self.nx && self.edges[v + n - self.nx].open
     }
 
